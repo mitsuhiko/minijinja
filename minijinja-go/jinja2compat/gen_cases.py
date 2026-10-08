@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""Records Jinja2 behaviour for the compatibility corpus.
+"""Records Jinja2 and Rust MiniJinja behaviour for the compatibility corpus.
 
-Run this with a Python that has Jinja2 installed to regenerate
-``testdata/cases.json``:
+Run this with a Python that has Jinja2 and the MiniJinja Python bindings
+installed to regenerate ``testdata/cases.json``:
 
-    python3 gen_cases.py
+    uvx --with jinja2==3.1.6 --with minijinja==3.0.0 python gen_cases.py
 
 The Go test in this package renders the same templates with MiniJinja and
-compares the result against what Jinja2 produced here.
+compares the result against what Jinja2 produced here.  The output of the
+Rust implementation tells divergences of the Go port apart from the ones
+MiniJinja has by design.
 """
 
 import json
 import os
+from importlib.metadata import version
 
 import jinja2
+import minijinja
 from jinja2 import Environment
 
 CONTEXT = {
@@ -271,16 +275,24 @@ def main() -> None:
     env = Environment()
     cases = []
     for name, template in CASES:
-        entry = {"name": name, "template": template}
+        entry: dict[str, object] = {"name": name, "template": template}
+        context = json.loads(json.dumps(CONTEXT))
         try:
-            entry["jinja2"] = env.from_string(template).render(**json.loads(json.dumps(CONTEXT)))
+            entry["jinja2"] = env.from_string(template).render(**context)
         except Exception as exc:  # noqa: BLE001 - the error kind is the interesting part
             entry["error"] = True
             entry["jinja2"] = f"{type(exc).__name__}"
+        # a fresh environment per case, as the Go test does
+        try:
+            entry["rust"] = minijinja.Environment().render_str(template, **context)
+        except minijinja.TemplateError as exc:
+            entry["rust_error"] = True
+            entry["rust"] = exc.message
         cases.append(entry)
 
     corpus = {
         "jinja2_version": jinja2.__version__,
+        "minijinja_version": version("minijinja"),
         "context": CONTEXT,
         "cases": cases,
     }

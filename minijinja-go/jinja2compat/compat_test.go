@@ -1,122 +1,127 @@
 // Package jinja2compat compares MiniJinja's rendering against Jinja2's.
 //
 // The corpus in testdata/cases.json holds templates together with the output
-// Jinja2 produced for them (see gen_cases.py). This test renders the same
-// templates with MiniJinja and fails on any difference that is not recorded in
-// knownDivergences, so both new regressions and fixed divergences are noticed.
+// Jinja2 and Rust MiniJinja produced for them (see gen_cases.py). This test
+// renders the same templates with MiniJinja for Go and fails on any difference
+// from Jinja2 that is not recorded in knownDivergences, so both new regressions
+// and fixed divergences are noticed. Every recorded divergence also states
+// whether the Go port shares it with Rust MiniJinja, which is checked as well.
 package jinja2compat
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"testing"
 
-	minijinja "github.com/mitsuhiko/minijinja/minijinja-go/v2"
+	minijinja "github.com/mitsuhiko/minijinja/minijinja-go/v3"
 )
 
 type testCase struct {
-	Name     string `json:"name"`
-	Template string `json:"template"`
-	Jinja2   string `json:"jinja2"`
-	Error    bool   `json:"error"`
+	Name      string `json:"name"`
+	Template  string `json:"template"`
+	Jinja2    string `json:"jinja2"`
+	Error     bool   `json:"error"`
+	Rust      string `json:"rust"`
+	RustError bool   `json:"rust_error"`
 }
 
 type corpus struct {
-	Jinja2Version string         `json:"jinja2_version"`
-	Context       map[string]any `json:"context"`
-	Cases         []testCase     `json:"cases"`
+	Jinja2Version    string         `json:"jinja2_version"`
+	MiniJinjaVersion string         `json:"minijinja_version"`
+	Context          map[string]any `json:"context"`
+	Cases            []testCase     `json:"cases"`
 }
 
-// knownDivergences lists every case where MiniJinja does not match Jinja2,
-// with the reason. A case that starts matching must be removed from this map.
-var knownDivergences = map[string]string{
-	"args/too-many-positional":       "unexpected filter arguments are ignored instead of raising",
-	"args/unknown-kwarg-on-join":     "unexpected filter arguments are ignored instead of raising",
-	"args/unknown-kwarg-on-length":   "unexpected filter arguments are ignored instead of raising",
-	"bool/abs":                       "booleans are not numbers in MiniJinja: no arithmetic, no numeric comparison, not a number for tests",
-	"bool/add-int":                   "booleans are not numbers in MiniJinja: no arithmetic, no numeric comparison, not a number for tests",
-	"bool/compare-with-int":          "booleans are not numbers in MiniJinja: no arithmetic, no numeric comparison, not a number for tests",
-	"bool/is-number":                 "booleans are not numbers in MiniJinja: no arithmetic, no numeric comparison, not a number for tests",
-	"bool/is-odd":                    "booleans are not numbers in MiniJinja: no arithmetic, no numeric comparison, not a number for tests",
-	"bool/multiply-int":              "booleans are not numbers in MiniJinja: no arithmetic, no numeric comparison, not a number for tests",
-	"flow/crlf":                      "Jinja2 normalises CRLF to LF in the lexer",
-	"flow/loop-changed":              "loop.changed() always reports a change: the loop object is rebuilt on every iteration",
-	"map/dict-function-order":        "mappings render JSON-ish and are ordered by key, Jinja2 uses Python repr and insertion order",
-	"map/dictsort":                   "pairs render as lists, Jinja2 renders Python tuples",
-	"map/first":                      "mappings render JSON-ish and are ordered by key, Jinja2 uses Python repr and insertion order",
-	"map/items":                      "pairs render as lists and are ordered by key",
-	"map/iterate-order":              "mappings render JSON-ish and are ordered by key, Jinja2 uses Python repr and insertion order",
-	"map/list":                       "mappings render JSON-ish and are ordered by key, Jinja2 uses Python repr and insertion order",
-	"map/literal-order":              "mappings render JSON-ish and are ordered by key, Jinja2 uses Python repr and insertion order",
-	"map/render":                     "mappings render JSON-ish and are ordered by key, Jinja2 uses Python repr and insertion order",
-	"map/tojson":                     "tojson prints without spaces after the separators",
-	"map/tojson-cyrillic":            "tojson keeps non-ASCII characters where Jinja2 escapes them",
-	"map/unpack-in-loop":             "mappings are ordered by key, Jinja2 keeps insertion order",
-	"map/urlencode":                  "mappings are ordered by key, Jinja2 keeps insertion order",
-	"missing/callable-test":          "filter or test that exists only in Jinja2, some of them in minijinja-contrib, which the Go port lacks",
-	"missing/center":                 "filter or test that exists only in Jinja2, some of them in minijinja-contrib, which the Go port lacks",
-	"missing/filesizeformat":         "filter or test that exists only in Jinja2, some of them in minijinja-contrib, which the Go port lacks",
-	"missing/forceescape":            "filter or test that exists only in Jinja2, some of them in minijinja-contrib, which the Go port lacks",
-	"missing/pprint":                 "filter or test that exists only in Jinja2, some of them in minijinja-contrib, which the Go port lacks",
-	"missing/striptags":              "filter or test that exists only in Jinja2, some of them in minijinja-contrib, which the Go port lacks",
-	"missing/truncate":               "filter or test that exists only in Jinja2, some of them in minijinja-contrib, which the Go port lacks",
-	"missing/urlize":                 "filter or test that exists only in Jinja2, some of them in minijinja-contrib, which the Go port lacks",
-	"missing/wordcount":              "filter or test that exists only in Jinja2, some of them in minijinja-contrib, which the Go port lacks",
-	"missing/wordwrap":               "filter or test that exists only in Jinja2, some of them in minijinja-contrib, which the Go port lacks",
-	"missing/xmlattr":                "filter or test that exists only in Jinja2, some of them in minijinja-contrib, which the Go port lacks",
-	"none/length":                    "Jinja2 raises for len(none) because default does not replace none; MiniJinja returns 0",
-	"num/float-from-word":            "float errors on input it cannot parse instead of falling back to 0.0",
-	"num/int-from-empty-string":      "int errors on input it cannot parse instead of falling back to 0, and takes no default or base argument",
-	"num/int-from-list":              "int errors on input it cannot parse instead of falling back to 0, and takes no default or base argument",
-	"num/int-from-word":              "int errors on input it cannot parse instead of falling back to 0, and takes no default or base argument",
-	"num/int-overflow":               "int saturates at the i64 maximum where Jinja2 keeps arbitrary precision",
-	"num/int-with-base":              "int errors on input it cannot parse instead of falling back to 0, and takes no default or base argument",
-	"num/int-with-default":           "int errors on input it cannot parse instead of falling back to 0, and takes no default or base argument",
-	"num/modulo-negative-dividend":   "Go remainder instead of the euclidean remainder Rust MiniJinja computes",
-	"num/modulo-negative-divisor":    "euclidean remainder differs from the sign-of-divisor rule Python uses",
-	"num/round-ceil":                 "round is half-away-from-zero where Python is half-to-even, and takes no method argument",
-	"num/round-floor":                "round is half-away-from-zero where Python is half-to-even, and takes no method argument",
-	"num/round-half-down":            "round is half-away-from-zero where Python is half-to-even, and takes no method argument",
-	"num/round-half-up":              "round is half-away-from-zero where Python is half-to-even, and takes no method argument",
-	"num/round-negative-half":        "round is half-away-from-zero where Python is half-to-even, and takes no method argument",
-	"num/whole-float-arithmetic":     "floats from the Go context lose their fractional part (fromReflectValue turns 4.0 into 4)",
-	"num/whole-float-render":         "floats from the Go context lose their fractional part (fromReflectValue turns 4.0 into 4)",
-	"pymethod/dict-get":              "Python methods on plain values need the pycompat shim from minijinja-contrib, which the Go port lacks",
-	"pymethod/dict-get-default":      "Python methods on plain values need the pycompat shim from minijinja-contrib, which the Go port lacks",
-	"pymethod/dict-items":            "Python methods on plain values need the pycompat shim from minijinja-contrib, which the Go port lacks",
-	"pymethod/dict-keys":             "Python methods on plain values need the pycompat shim from minijinja-contrib, which the Go port lacks",
-	"pymethod/str-format-positional": "Python methods on plain values need the pycompat shim from minijinja-contrib, which the Go port lacks",
-	"pymethod/str-format-spec":       "Python methods on plain values need the pycompat shim from minijinja-contrib, which the Go port lacks",
-	"pymethod/str-replace":           "Python methods on plain values need the pycompat shim from minijinja-contrib, which the Go port lacks",
-	"pymethod/str-split":             "Python methods on plain values need the pycompat shim from minijinja-contrib, which the Go port lacks",
-	"pymethod/str-startswith":        "Python methods on plain values need the pycompat shim from minijinja-contrib, which the Go port lacks",
-	"pymethod/str-strip":             "Python methods on plain values need the pycompat shim from minijinja-contrib, which the Go port lacks",
-	"pymethod/str-upper":             "Python methods on plain values need the pycompat shim from minijinja-contrib, which the Go port lacks",
-	"seq/groupby":                    "sequences render JSON-ish rather than as Python repr",
-	"seq/join-attribute":             "the attribute argument of min, max, sum and join is ignored instead of honoured",
-	"seq/map-attribute":              "sequences render JSON-ish rather than as Python repr",
-	"seq/map-filter":                 "sequences render JSON-ish rather than as Python repr",
-	"seq/max-attribute":              "the attribute argument of min, max, sum and join is ignored instead of honoured",
-	"seq/min-attribute":              "the attribute argument of min, max, sum and join is ignored instead of honoured",
-	"seq/repeat-negative":            "Jinja2 yields an empty sequence for a negative repeat count, MiniJinja errors",
-	"seq/selectattr":                 "sequences render JSON-ish rather than as Python repr",
-	"seq/sort-attribute":             "sequences render JSON-ish rather than as Python repr",
-	"seq/sort-strings":               "sequences render JSON-ish rather than as Python repr",
-	"seq/string-is-sequence":         "strings are not sequences in MiniJinja",
-	"seq/sum-attribute":              "the attribute argument of min, max, sum and join is ignored instead of honoured",
-	"seq/unique-attribute":           "sequences render JSON-ish rather than as Python repr",
-	"str/escape":                     "Jinja2 escapes quotes as &#34; / &#39;, MiniJinja uses &quot; / &#x27;",
-	"str/escape-quote":               "Jinja2 escapes quotes as &#34; / &#39;, MiniJinja uses &quot; / &#x27;",
-	"str/printf-named":               "the format filter does not accept keyword arguments for %(name)s specs",
-	"str/printf-operator":            "the % operator is not implemented for strings (Jinja2 formats printf-style)",
-	"str/repeat-negative":            "Jinja2 yields an empty string for a negative repeat count, MiniJinja errors",
-	"str/string-of-whole-float":      "floats from the Go context lose their fractional part (fromReflectValue turns 4.0 into 4)",
-	"test/lower-empty":               "is lower is vacuously true for strings without cased characters",
-	"test/lower-no-cased-chars":      "is lower is vacuously true for strings without cased characters",
-	"test/upper-empty":               "is upper is vacuously true for strings without cased characters",
-	"test/upper-no-cased-chars":      "is upper is vacuously true for strings without cased characters",
-	"test/whole-float-is-float":      "floats from the Go context lose their fractional part, so they test as integers",
-	"test/whole-float-is-integer":    "floats from the Go context lose their fractional part, so they test as integers",
+type kind int
+
+const (
+	// shared divergences are MiniJinja's: Rust MiniJinja renders the same as Go.
+	shared kind = iota
+	// port divergences are the Go port's: Rust MiniJinja renders differently.
+	port
+)
+
+func (k kind) String() string {
+	if k == port {
+		return "port"
+	}
+	return "shared"
+}
+
+type divergence struct {
+	kind   kind
+	reason string
+}
+
+// knownDivergences lists every case where MiniJinja for Go does not match
+// Jinja2, with the reason. A case that starts matching must be removed from
+// this map, and a case whose kind changes must be reclassified.
+var knownDivergences = map[string]divergence{
+	"args/too-many-positional":       {port, "unexpected filter arguments are ignored where Rust MiniJinja and Jinja2 raise"},
+	"args/unknown-kwarg-on-join":     {port, "unexpected filter arguments are ignored where Rust MiniJinja and Jinja2 raise"},
+	"args/unknown-kwarg-on-length":   {port, "unexpected filter arguments are ignored where Rust MiniJinja and Jinja2 raise"},
+	"bool/abs":                       {port, "abs returns a boolean unchanged where Rust MiniJinja errors and Jinja2 returns 1"},
+	"bool/compare-with-int":          {shared, "booleans do not compare like numbers: 1 > true holds"},
+	"bool/is-odd":                    {port, "booleans are not numbers for the odd test, Rust MiniJinja treats them as numbers"},
+	"bool/multiply-int":              {port, "booleans are not numbers for multiplication, Rust MiniJinja treats them as numbers"},
+	"flow/crlf":                      {shared, "Jinja2 normalises CRLF to LF in the lexer, MiniJinja keeps it"},
+	"map/dict-function-order":        {port, "mapping keys are sorted, Rust MiniJinja and Jinja2 keep insertion order"},
+	"map/first":                      {port, "mapping keys are sorted, Rust MiniJinja and Jinja2 keep insertion order (a Go map in the context has none to keep)"},
+	"map/items":                      {port, "mapping keys are sorted, Rust MiniJinja and Jinja2 keep insertion order (a Go map in the context has none to keep)"},
+	"map/iterate-order":              {port, "mapping keys are sorted, Rust MiniJinja and Jinja2 keep insertion order (a Go map in the context has none to keep)"},
+	"map/list":                       {port, "mapping keys are sorted, Rust MiniJinja and Jinja2 keep insertion order (a Go map in the context has none to keep)"},
+	"map/literal-order":              {port, "mapping keys are sorted, Rust MiniJinja and Jinja2 keep insertion order"},
+	"map/render":                     {port, "mapping keys are sorted, Rust MiniJinja and Jinja2 keep insertion order (a Go map in the context has none to keep)"},
+	"map/tojson-cyrillic":            {shared, "tojson keeps non-ASCII characters where Jinja2 escapes them"},
+	"map/unpack-in-loop":             {port, "mapping keys are sorted, Rust MiniJinja and Jinja2 keep insertion order (a Go map in the context has none to keep)"},
+	"map/urlencode":                  {port, "mapping keys are sorted, Rust MiniJinja and Jinja2 keep insertion order (a Go map in the context has none to keep)"},
+	"missing/callable-test":          {shared, "filter or test that exists only in Jinja2"},
+	"missing/center":                 {shared, "filter or test that exists only in Jinja2"},
+	"missing/filesizeformat":         {port, "filter from minijinja-contrib, which the Go port lacks"},
+	"missing/forceescape":            {shared, "filter or test that exists only in Jinja2"},
+	"missing/striptags":              {port, "filter from minijinja-contrib, which the Go port lacks"},
+	"missing/truncate":               {shared, "truncate exists only in minijinja-contrib, which takes its arguments by keyword only"},
+	"missing/urlize":                 {shared, "filter or test that exists only in Jinja2"},
+	"missing/wordcount":              {shared, "wordcount exists only in minijinja-contrib, behind a feature the Python bindings do not enable"},
+	"missing/wordwrap":               {shared, "wordwrap exists only in minijinja-contrib, which takes its arguments by keyword only"},
+	"missing/xmlattr":                {shared, "filter or test that exists only in Jinja2"},
+	"none/length":                    {port, "the length of none is 0 where Rust MiniJinja and Jinja2 raise"},
+	"num/float-from-word":            {shared, "float errors on input it cannot parse instead of falling back to 0.0, and takes no default argument"},
+	"num/int-from-empty-string":      {shared, "int errors on input it cannot parse instead of falling back to 0, and takes no default or base argument"},
+	"num/int-from-list":              {shared, "int errors on input it cannot parse instead of falling back to 0, and takes no default or base argument"},
+	"num/int-from-word":              {shared, "int errors on input it cannot parse instead of falling back to 0, and takes no default or base argument"},
+	"num/int-overflow":               {port, "int saturates at the i64 maximum where Rust MiniJinja keeps 128-bit integers"},
+	"num/int-with-base":              {shared, "int errors on input it cannot parse instead of falling back to 0, and takes no default or base argument"},
+	"num/int-with-default":           {shared, "int errors on input it cannot parse instead of falling back to 0, and takes no default or base argument"},
+	"num/round-ceil":                 {shared, "round takes no method argument"},
+	"num/round-floor":                {shared, "round takes no method argument"},
+	"pymethod/dict-get":              {port, "Python methods on plain values need the pycompat callback from minijinja-contrib, which the Go port lacks"},
+	"pymethod/dict-get-default":      {port, "Python methods on plain values need the pycompat callback from minijinja-contrib, which the Go port lacks"},
+	"pymethod/dict-items":            {port, "Python methods on plain values need the pycompat callback from minijinja-contrib, which the Go port lacks"},
+	"pymethod/dict-keys":             {port, "Python methods on plain values need the pycompat callback from minijinja-contrib, which the Go port lacks"},
+	"pymethod/str-format-positional": {port, "Python methods on plain values need the pycompat callback from minijinja-contrib, which the Go port lacks"},
+	"pymethod/str-format-spec":       {port, "Python methods on plain values need the pycompat callback from minijinja-contrib, which the Go port lacks"},
+	"pymethod/str-replace":           {port, "Python methods on plain values need the pycompat callback from minijinja-contrib, which the Go port lacks"},
+	"pymethod/str-split":             {port, "Python methods on plain values need the pycompat callback from minijinja-contrib, which the Go port lacks"},
+	"pymethod/str-startswith":        {port, "Python methods on plain values need the pycompat callback from minijinja-contrib, which the Go port lacks"},
+	"pymethod/str-strip":             {port, "Python methods on plain values need the pycompat callback from minijinja-contrib, which the Go port lacks"},
+	"pymethod/str-upper":             {port, "Python methods on plain values need the pycompat callback from minijinja-contrib, which the Go port lacks"},
+	"seq/groupby":                    {port, "keys of mappings inside the sequence are sorted, Rust MiniJinja and Jinja2 keep insertion order"},
+	"seq/join-attribute":             {port, "the attribute argument is ignored, so the result is wrong; Rust MiniJinja rejects it and Jinja2 honours it"},
+	"seq/max-attribute":              {port, "the attribute argument is ignored, so the result is wrong; Rust MiniJinja rejects it and Jinja2 honours it"},
+	"seq/min-attribute":              {port, "the attribute argument is ignored, so the result is wrong; Rust MiniJinja rejects it and Jinja2 honours it"},
+	"seq/repeat-negative":            {shared, "Jinja2 yields an empty sequence for a negative repeat count, MiniJinja errors"},
+	"seq/selectattr":                 {port, "keys of mappings inside the sequence are sorted, Rust MiniJinja and Jinja2 keep insertion order"},
+	"seq/sort-attribute":             {port, "keys of mappings inside the sequence are sorted, Rust MiniJinja and Jinja2 keep insertion order"},
+	"seq/string-is-sequence":         {shared, "strings are not sequences in MiniJinja"},
+	"seq/sum-attribute":              {shared, "sum takes no attribute argument"},
+	"seq/unique-attribute":           {port, "keys of mappings inside the sequence are sorted, Rust MiniJinja and Jinja2 keep insertion order"},
+	"str/escape":                     {shared, "Jinja2 escapes quotes as &#34; / &#39;, MiniJinja uses &quot; / &#x27;"},
+	"str/escape-quote":               {shared, "Jinja2 escapes quotes as &#34; / &#39;, MiniJinja uses &quot; / &#x27;"},
+	"str/printf-named":               {port, "the format filter ignores keyword arguments for %(name)s specs, Rust MiniJinja supports them"},
+	"str/printf-operator":            {shared, "the % operator is not implemented for strings (Jinja2 formats printf-style)"},
+	"str/repeat-negative":            {shared, "Jinja2 yields an empty string for a negative repeat count, MiniJinja errors"},
 }
 
 func TestJinja2Compatibility(t *testing.T) {
@@ -124,8 +129,12 @@ func TestJinja2Compatibility(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read corpus: %v", err)
 	}
+	// numbers stay json.Number so that 1 stays an integer and 1.0 a float,
+	// as they are for Jinja2
 	var c corpus
-	if err := json.Unmarshal(raw, &c); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&c); err != nil {
 		t.Fatalf("parse corpus: %v", err)
 	}
 	if len(c.Cases) == 0 {
@@ -140,19 +149,23 @@ func TestJinja2Compatibility(t *testing.T) {
 		seen[tc.Name] = true
 
 		rendered, renderErr := render(&c, tc.Template)
-		matches := renderErr == nil && !tc.Error && rendered == tc.Jinja2
-		if tc.Error && renderErr != nil {
-			matches = true
-		}
-		reason, listed := knownDivergences[tc.Name]
+		matches := same(rendered, renderErr, tc.Jinja2, tc.Error)
+		matchesRust := same(rendered, renderErr, tc.Rust, tc.RustError)
+		known, listed := knownDivergences[tc.Name]
 
 		switch {
 		case matches && listed:
-			t.Errorf("%s: matches Jinja2 now, drop it from knownDivergences (was: %s)", tc.Name, reason)
+			t.Errorf("%s: matches Jinja2 now, drop it from knownDivergences (was: %s)", tc.Name, known.reason)
 		case !matches && !listed:
-			t.Errorf("%s: %s\n  template:  %q\n  jinja2:    %s\n  minijinja: %s",
-				tc.Name, "differs from Jinja2 and is not in knownDivergences",
-				tc.Template, describe(tc.Jinja2, tc.Error, nil), describe(rendered, false, renderErr))
+			t.Errorf("%s: %s\n  template:  %q\n  jinja2:    %s\n  rust:      %s\n  minijinja: %s",
+				tc.Name, "differs from Jinja2 and is not in knownDivergences", tc.Template,
+				describe(tc.Jinja2, tc.Error, nil), describe(tc.Rust, tc.RustError, nil),
+				describe(rendered, false, renderErr))
+		case listed && known.kind == shared && !matchesRust:
+			t.Errorf("%s: differs from Rust MiniJinja now, mark it as %s\n  rust:      %s\n  minijinja: %s",
+				tc.Name, port, describe(tc.Rust, tc.RustError, nil), describe(rendered, false, renderErr))
+		case listed && known.kind == port && matchesRust:
+			t.Errorf("%s: matches Rust MiniJinja now, mark it as %s (was: %s)", tc.Name, shared, known.reason)
 		}
 	}
 
@@ -173,6 +186,15 @@ func render(c *corpus, source string) (string, error) {
 		return "", err
 	}
 	return tmpl.Render(c.Context)
+}
+
+// same reports whether a render matches a reference output. Errors match any
+// error: the corpus records which cases fail, not how.
+func same(out string, err error, ref string, refIsError bool) bool {
+	if refIsError {
+		return err != nil
+	}
+	return err == nil && out == ref
 }
 
 func describe(out string, isError bool, err error) string {
