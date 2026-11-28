@@ -1443,6 +1443,8 @@ func FilterReverse(state State, val value.Value, _ []value.Value, _ map[string]v
 //   - attribute: can be set to an attribute name or dotted path to sort by that attribute,
 //     or to a comma-separated list of them to sort by a composite key like "age, name"
 //
+// Like in Jinja2, the arguments can also be passed by position in this order.
+//
 // Example:
 //
 //	env := minijinja.NewEnvironment()
@@ -1467,19 +1469,20 @@ func FilterSort(state State, val value.Value, args []value.Value, kwargs map[str
 		return value.Undefined(), err
 	}
 
-	if len(args) > 0 {
-		return value.Undefined(), mjerrors.NewError(mjerrors.ErrTooManyArguments, "too many arguments")
+	params, err := filterParams(args, kwargs, "reverse", "case_sensitive", "attribute")
+	if err != nil {
+		return value.Undefined(), err
 	}
 
 	reverse := false
-	if r, ok := kwargs["reverse"]; ok {
+	if r, ok := params["reverse"]; ok {
 		if b, ok := r.AsBool(); ok {
 			reverse = b
 		}
 	}
 
 	caseSensitive := false
-	if cs, ok := kwargs["case_sensitive"]; ok {
+	if cs, ok := params["case_sensitive"]; ok {
 		if b, ok := cs.AsBool(); ok {
 			caseSensitive = b
 		}
@@ -1488,7 +1491,7 @@ func FilterSort(state State, val value.Value, args []value.Value, kwargs map[str
 	// Get attributes for sorting.  Like in Rust, a comma-separated list
 	// sorts by a composite key of all the attributes.
 	var attrNames []string
-	if attr, ok := kwargs["attribute"]; ok {
+	if attr, ok := params["attribute"]; ok {
 		if s, ok := attr.AsString(); ok {
 			for _, name := range strings.Split(s, ",") {
 				if name = strings.TrimSpace(name); name != "" {
@@ -1752,6 +1755,8 @@ func FilterList(state State, val value.Value, _ []value.Value, _ map[string]valu
 //   - case_sensitive: set to true for case-sensitive comparison (default: false)
 //   - attribute: operate on an attribute instead of the value itself
 //
+// Like in Jinja2, the arguments can also be passed by position in this order.
+//
 // Example:
 //
 //	env := minijinja.NewEnvironment()
@@ -1762,7 +1767,7 @@ func FilterList(state State, val value.Value, _ []value.Value, _ map[string]valu
 //	{{ ["a", "b", "a", "c"]|unique }}
 //	  -> ["a", "b", "c"]
 //	{{ users|unique(attribute="city") }}
-func FilterUnique(state State, val value.Value, _ []value.Value, kwargs map[string]value.Value) (value.Value, error) {
+func FilterUnique(state State, val value.Value, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
 	items, iterErr := tryFuelItems(state, val)
 	if iterErr != nil {
 		return value.Undefined(), iterErr
@@ -1771,15 +1776,20 @@ func FilterUnique(state State, val value.Value, _ []value.Value, kwargs map[stri
 		return val, nil
 	}
 
+	params, err := filterParams(args, kwargs, "case_sensitive", "attribute")
+	if err != nil {
+		return value.Undefined(), err
+	}
+
 	caseSensitive := false
-	if cs, ok := kwargs["case_sensitive"]; ok {
+	if cs, ok := params["case_sensitive"]; ok {
 		if b, ok := cs.AsBool(); ok {
 			caseSensitive = b
 		}
 	}
 
 	attrName := ""
-	if attr, ok := kwargs["attribute"]; ok {
+	if attr, ok := params["attribute"]; ok {
 		if s, ok := attr.AsString(); ok {
 			attrName = s
 		} else {
@@ -1858,6 +1868,8 @@ func uniqueKey(v value.Value, caseSensitive bool) string {
 //   - case_sensitive: set to true to compare strings case-sensitively (default: false)
 //   - attribute: compare by this attribute or dotted path; the whole item is returned
 //
+// Like in Jinja2, the arguments can also be passed by position in this order.
+//
 // Example:
 //
 //	env := minijinja.NewEnvironment()
@@ -1868,8 +1880,8 @@ func uniqueKey(v value.Value, caseSensitive bool) string {
 //	{{ [1, 2, 3, 4]|min }}
 //	  -> 1
 //	{{ users|min(attribute="age") }}
-func FilterMin(state State, val value.Value, _ []value.Value, kwargs map[string]value.Value) (value.Value, error) {
-	return minMax(state, val, kwargs, -1)
+func FilterMin(state State, val value.Value, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
+	return minMax(state, val, args, kwargs, -1)
 }
 
 // FilterMax returns the largest item from an iterable.
@@ -1879,6 +1891,8 @@ func FilterMin(state State, val value.Value, _ []value.Value, kwargs map[string]
 // Keyword arguments:
 //   - case_sensitive: set to true to compare strings case-sensitively (default: false)
 //   - attribute: compare by this attribute or dotted path; the whole item is returned
+//
+// Like in Jinja2, the arguments can also be passed by position in this order.
 //
 // Example:
 //
@@ -1890,14 +1904,18 @@ func FilterMin(state State, val value.Value, _ []value.Value, kwargs map[string]
 //	{{ [1, 2, 3, 4]|max }}
 //	  -> 4
 //	{{ users|max(attribute="age") }}
-func FilterMax(state State, val value.Value, _ []value.Value, kwargs map[string]value.Value) (value.Value, error) {
-	return minMax(state, val, kwargs, 1)
+func FilterMax(state State, val value.Value, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
+	return minMax(state, val, args, kwargs, 1)
 }
 
 // minMax returns the smallest or largest item by key (-1 for min, 1 for max).
 // The first item is returned when multiple items have equal keys.
-func minMax(state State, val value.Value, kwargs map[string]value.Value, want int) (value.Value, error) {
+func minMax(state State, val value.Value, args []value.Value, kwargs map[string]value.Value, want int) (value.Value, error) {
 	items, err := fuelOf(state).Items(val)
+	if err != nil {
+		return value.Undefined(), err
+	}
+	params, err := filterParams(args, kwargs, "case_sensitive", "attribute")
 	if err != nil {
 		return value.Undefined(), err
 	}
@@ -1906,13 +1924,13 @@ func minMax(state State, val value.Value, kwargs map[string]value.Value, want in
 	}
 
 	caseSensitive := false
-	if cs, ok := kwargs["case_sensitive"]; ok {
+	if cs, ok := params["case_sensitive"]; ok {
 		if b, ok := cs.AsBool(); ok {
 			caseSensitive = b
 		}
 	}
 	var attrName string
-	if attr, ok := kwargs["attribute"]; ok {
+	if attr, ok := params["attribute"]; ok {
 		if s, ok := attr.AsString(); ok {
 			attrName = s
 		}
@@ -3492,6 +3510,9 @@ func FilterItems(state State, val value.Value, _ []value.Value, _ map[string]val
 //   - by: set to "value" to sort by value instead of key (default: "key")
 //   - reverse: set to true to sort in descending order
 //   - case_sensitive: set to true for case-sensitive sorting (default: false)
+//
+// Like in Jinja2, the arguments can also be passed by position in the order
+// case_sensitive, by and reverse.
 func FilterDictSort(state State, val value.Value, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
 	pairs, ok, err := mapPairs(state, val)
 	if err != nil {
@@ -3506,26 +3527,27 @@ func FilterDictSort(state State, val value.Value, args []value.Value, kwargs map
 	if err := ensureSlots(state, saturatingMul(len(pairs), 3)); err != nil {
 		return value.Undefined(), err
 	}
-	if len(args) > 0 {
-		return value.Undefined(), mjerrors.NewError(mjerrors.ErrTooManyArguments, "too many arguments")
+	params, err := filterParams(args, kwargs, "case_sensitive", "by", "reverse")
+	if err != nil {
+		return value.Undefined(), err
 	}
 
 	byValue := false
-	if b, ok := kwargs["by"]; ok {
+	if b, ok := params["by"]; ok {
 		if s, ok := b.AsString(); ok && s == "value" {
 			byValue = true
 		}
 	}
 
 	reverse := false
-	if b, ok := kwargs["reverse"]; ok {
+	if b, ok := params["reverse"]; ok {
 		if bb, ok := b.AsBool(); ok {
 			reverse = bb
 		}
 	}
 
 	caseSensitive := false
-	if cs, ok := kwargs["case_sensitive"]; ok {
+	if cs, ok := params["case_sensitive"]; ok {
 		if b, ok := cs.AsBool(); ok {
 			caseSensitive = b
 		}

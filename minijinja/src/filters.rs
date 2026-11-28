@@ -598,20 +598,39 @@ mod builtins {
     /// * `case_sensitive`: set to `true` to make the sorting of strings case sensitive.
     /// * `by`: set to `"value"` to sort by value. Defaults to `"key"`.
     /// * `reverse`: set to `true` to sort in reverse.
+    ///
+    /// Like in Jinja2, the arguments can also be passed by position in this
+    /// order.
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
     pub fn dictsort(v: &Value, kwargs: Kwargs) -> Result<Value, Error> {
-        dictsort_impl(None, v, kwargs)
+        dictsort_impl(None, v, None, None, None, kwargs)
     }
 
     pub(crate) fn dictsort_fueled(
         state: &State,
-        v: &Value,
-        kwargs: Kwargs,
+        args: Rest<ValueOrKwargs>,
     ) -> Result<Value, Error> {
-        dictsort_impl(Some(state), v, kwargs)
+        let args = args.into_values();
+        // functions only support up to five arguments, so the state needs
+        // to be accompanied by manual argument parsing.
+        let (v, case_sensitive, by, reverse, kwargs): (
+            Value,
+            Option<bool>,
+            Option<&str>,
+            Option<bool>,
+            Kwargs,
+        ) = ok!(crate::value::from_args(&args));
+        dictsort_impl(Some(state), &v, case_sensitive, by, reverse, kwargs)
     }
 
-    fn dictsort_impl(state: Option<&State>, v: &Value, kwargs: Kwargs) -> Result<Value, Error> {
+    fn dictsort_impl(
+        state: Option<&State>,
+        v: &Value,
+        case_sensitive: Option<bool>,
+        by: Option<&str>,
+        reverse: Option<bool>,
+        kwargs: Kwargs,
+    ) -> Result<Value, Error> {
         if v.kind() != ValueKind::Map {
             return Err(Error::new(
                 ErrorKind::InvalidOperation,
@@ -619,9 +638,19 @@ mod builtins {
             ));
         }
 
-        let by_value = matches!(ok!(kwargs.get("by")), Some("value"));
-        let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
-        let reverse = ok!(kwargs.get::<Option<bool>>("reverse")).unwrap_or(false);
+        let by = match by {
+            Some(by) => Some(by),
+            None => ok!(kwargs.get::<Option<&str>>("by")),
+        };
+        let by_value = matches!(by, Some("value"));
+        let case_sensitive = match case_sensitive {
+            Some(case_sensitive) => case_sensitive,
+            None => ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false),
+        };
+        let reverse = match reverse {
+            Some(reverse) => reverse,
+            None => ok!(kwargs.get::<Option<bool>>("reverse")).unwrap_or(false),
+        };
         let mut rv: Vec<_> = if let Some(iter) = v.as_object().and_then(|v| v.try_iter_pairs()) {
             let mut rv = Vec::with_capacity(untrusted_size_hint(iter.size_hint().0));
             for pair in checked(iter) {
@@ -1532,9 +1561,29 @@ mod builtins {
     /// {{ [1, 2, 3, 4]|min }} -> 1
     /// {{ users|min(attribute="age") }}
     /// ```
+    ///
+    /// Like in Jinja2, the filter also accepts `case_sensitive` and
+    /// `attribute` by position.
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
     pub fn min(state: &State, value: Value, kwargs: Kwargs) -> Result<Value, Error> {
-        min_max(state, value, kwargs, Ordering::Less)
+        min_max(state, value, None, None, kwargs, Ordering::Less)
+    }
+
+    pub(crate) fn min_with_args(
+        state: &State,
+        value: Value,
+        case_sensitive: Option<bool>,
+        attribute: Option<&str>,
+        kwargs: Kwargs,
+    ) -> Result<Value, Error> {
+        min_max(
+            state,
+            value,
+            case_sensitive,
+            attribute,
+            kwargs,
+            Ordering::Less,
+        )
     }
 
     /// Returns the largest item from an iterable.
@@ -1549,9 +1598,29 @@ mod builtins {
     /// {{ [1, 2, 3, 4]|max }} -> 4
     /// {{ users|max(attribute="age") }}
     /// ```
+    ///
+    /// Like in Jinja2, the filter also accepts `case_sensitive` and
+    /// `attribute` by position.
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
     pub fn max(state: &State, value: Value, kwargs: Kwargs) -> Result<Value, Error> {
-        min_max(state, value, kwargs, Ordering::Greater)
+        min_max(state, value, None, None, kwargs, Ordering::Greater)
+    }
+
+    pub(crate) fn max_with_args(
+        state: &State,
+        value: Value,
+        case_sensitive: Option<bool>,
+        attribute: Option<&str>,
+        kwargs: Kwargs,
+    ) -> Result<Value, Error> {
+        min_max(
+            state,
+            value,
+            case_sensitive,
+            attribute,
+            kwargs,
+            Ordering::Greater,
+        )
     }
 
     /// Implements `min` and `max`.  An item replaces the current candidate only
@@ -1560,14 +1629,22 @@ mod builtins {
     fn min_max(
         state: &State,
         value: Value,
+        case_sensitive: Option<bool>,
+        attribute: Option<&str>,
         kwargs: Kwargs,
         wanted: Ordering,
     ) -> Result<Value, Error> {
         let iter = ok!(state.undefined_behavior().try_iter(value).map_err(|err| {
             Error::new(ErrorKind::InvalidOperation, "cannot convert value to list").with_source(err)
         }));
-        let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
-        let attr = ok!(kwargs.get::<Option<&str>>("attribute"));
+        let case_sensitive = match case_sensitive {
+            Some(case_sensitive) => case_sensitive,
+            None => ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false),
+        };
+        let attr = match attribute {
+            Some(attribute) => Some(attribute),
+            None => ok!(kwargs.get::<Option<&str>>("attribute")),
+        };
         let mut rv = None::<(Value, Value)>;
         for item in state.fuel_iter(iter) {
             ok!(item.check());
@@ -1608,8 +1685,36 @@ mod builtins {
     /// # Sort cities by their name, and sort those with the same name by their state.
     /// {{ cities|sort(attribute="name, state") }}
     /// ```
+    ///
+    /// Like in Jinja2, the arguments can also be passed by position in the
+    /// order `reverse`, `case_sensitive` and `attribute`.
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
     pub fn sort(state: &State, value: Value, kwargs: Kwargs) -> Result<Value, Error> {
+        sort_impl(state, value, None, None, None, kwargs)
+    }
+
+    pub(crate) fn sort_with_args(state: &State, args: Rest<ValueOrKwargs>) -> Result<Value, Error> {
+        let args = args.into_values();
+        // functions only support up to five arguments, so the state needs
+        // to be accompanied by manual argument parsing.
+        let (value, reverse, case_sensitive, attribute, kwargs): (
+            Value,
+            Option<bool>,
+            Option<bool>,
+            Option<&str>,
+            Kwargs,
+        ) = ok!(crate::value::from_args(&args));
+        sort_impl(state, value, reverse, case_sensitive, attribute, kwargs)
+    }
+
+    fn sort_impl(
+        state: &State,
+        value: Value,
+        reverse: Option<bool>,
+        case_sensitive: Option<bool>,
+        attribute: Option<&str>,
+        kwargs: Kwargs,
+    ) -> Result<Value, Error> {
         let items = ok!(checked(state.fuel_iter(ok!(
             state.undefined_behavior().try_iter(value).map_err(|err| {
                 Error::new(ErrorKind::InvalidOperation, "cannot convert value to list")
@@ -1619,10 +1724,20 @@ mod builtins {
         .try_collect_vec());
         ok!(state.charge_sort(items.len()));
 
-        let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
-        let reverse = ok!(kwargs.get::<Option<bool>>("reverse")).unwrap_or(false);
+        let case_sensitive = match case_sensitive {
+            Some(case_sensitive) => case_sensitive,
+            None => ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false),
+        };
+        let reverse = match reverse {
+            Some(reverse) => reverse,
+            None => ok!(kwargs.get::<Option<bool>>("reverse")).unwrap_or(false),
+        };
+        let attribute = match attribute {
+            Some(attribute) => Some(attribute),
+            None => ok!(kwargs.get::<Option<&str>>("attribute")),
+        };
 
-        if let Some(attr) = ok!(kwargs.get::<Option<&str>>("attribute")) {
+        if let Some(attr) = attribute {
             let keys: Vec<_> = attr
                 .split(',')
                 .map(str::trim)
@@ -2513,12 +2628,31 @@ mod builtins {
     /// For example, if a list has the US state codes `["CA", "NY", "ca"]``,
     /// the resulting list will have `["CA", "NY"]`.  This can be disabled by
     /// passing `case_sensitive=True`.
+    ///
+    /// Like in Jinja2, `case_sensitive` and `attribute` can also be passed by
+    /// position.
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
     pub fn unique(state: &State, values: Value, kwargs: Kwargs) -> Result<Value, Error> {
+        unique_with_args(state, values, None, None, kwargs)
+    }
+
+    pub(crate) fn unique_with_args(
+        state: &State,
+        values: Value,
+        case_sensitive: Option<bool>,
+        attribute: Option<&str>,
+        kwargs: Kwargs,
+    ) -> Result<Value, Error> {
         use std::collections::BTreeSet;
 
-        let attr = ok!(kwargs.get::<Option<&str>>("attribute"));
-        let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
+        let attr = match attribute {
+            Some(attribute) => Some(attribute),
+            None => ok!(kwargs.get::<Option<&str>>("attribute")),
+        };
+        let case_sensitive = match case_sensitive {
+            Some(case_sensitive) => case_sensitive,
+            None => ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false),
+        };
         ok!(kwargs.assert_all_used());
 
         let mut rv = Vec::new();

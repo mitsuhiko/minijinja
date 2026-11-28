@@ -85,6 +85,8 @@ min-case-sensitive: {{ ["b", "P", "n"]|min(case_sensitive=true) }}
 max-case-sensitive: {{ ["b", "P", "n"]|max(case_sensitive=true) }}
 min-attribute: {{ objects|min(attribute="name") }}
 max-attribute: {{ objects|max(attribute="name") }}
+min-positional: {{ ["b", "P", "n"]|min(true) }} {{ objects|min(false, "name") }}
+max-positional: {{ ["b", "P", "n"]|max(true) }} {{ objects|max(false, "name") }}
 sort: {{ other_list|sort }}
 sort-reverse: {{ other_list|sort(reverse=true) }}
 sort-case-insensitive: {{ ["B", "a", "C", "z"]|sort }}
@@ -92,6 +94,8 @@ sort-case-sensitive: {{ ["B", "a", "C", "z"]|sort(case_sensitive=true) }}
 sort-case-insensitive-mixed: {{ [0, 1, "true", "false", "True", "False", true, false]|sort }}
 sort-case-sensitive-mixed: {{ [0, 1, "true", "false", "True", "False", true, false]|sort(case_sensitive=true) }}
 sort-attribute {{ objects|sort(attribute="name") }}
+sort-positional: {{ ["B", "a", "C", "z"]|sort(true) }} {{ ["B", "a", "C", "z"]|sort(false, true) }} {{ objects|sort(false, false, "name") }}
+dictsort-positional: {{ {"b": 1, "A": 3, "c": 2}|dictsort(true) }} {{ {"b": 1, "A": 3, "c": 2}|dictsort(false, "value") }} {{ {"b": 1, "A": 3, "c": 2}|dictsort(false, "key", true) }}
 d: {{ undefined|d == "" }}
 json: {{ map|tojson }}
 json-pretty: {{ map|tojson(true) }}
@@ -138,6 +142,7 @@ attr-filter: {{ map|attr("a") }}
 unique-filter: {{ [1, 1, 1, 4, 3, 0, 0, 5]|unique }}
 unique-filter-ci: {{ ["a", "A", "b", "c", "b", "D", "d"]|unique }}
 unique-filter-cs: {{ ["a", "A", "b", "c", "b", "D", "d"]|unique(case_sensitive=true) }}
+unique-filter-positional: {{ ["a", "A", "b", "c", "b", "D", "d"]|unique(true) }} {{ [{'x': 1}, {'x': 1, 'y': 2}, {'x': 2}]|unique(false, "x") }}
 unique-attr-filter: {{ [{'x': 1}, {'x': 1, 'y': 2}, {'x': 2}]|unique }}
 pprint-filter: {{ objects|pprint }}
 int-filter: {{ true|int }}, {{ "42"|int }}, {{ "-23"|int }}, {{ 42.0|int }}, {{ 42.42|int }}, {{ "42.42"|int }}
