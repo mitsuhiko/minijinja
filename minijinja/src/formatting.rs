@@ -459,7 +459,7 @@ impl FormatSpec {
             ""
         };
 
-        let number = match self.ty {
+        let mut number = match self.ty {
             Type::Binary => ok!(self.group_binary_num(format!("{val:b}"))),
             Type::Octal => ok!(self.group_binary_num(format!("{val:o}"))),
             Type::LowerHex => ok!(self.group_binary_num(format!("{val:x}"))),
@@ -548,6 +548,16 @@ impl FormatSpec {
                 self.number_in_general_format(val, self.ty == Type::UpperG)
             }
         };
+
+        // In printf-style, the precision is the minimum number of digits.
+        if let (
+            FormatStyle::Printf,
+            Some(precision),
+            Type::Decimal | Type::Octal | Type::LowerHex | Type::UpperHex,
+        ) = (self.format_style, self.precision, self.ty)
+        {
+            number.insert_str(0, &"0".repeat(precision.saturating_sub(number.len())));
+        }
 
         Ok(self.format_number(&number, sign))
     }

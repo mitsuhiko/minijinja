@@ -1,0 +1,12 @@
+---
+source: minijinja/tests/test_templates.rs
+description: "i: {{ \"%i|%5i|%-5i|%05i|%+i\"|format(3, 3, 3, 3, 3) }}\nnamed: {{ \"%(n)i items\"|format(n=4) }}\noctal: {{ \"%#o|%#5o|%#06o|%-#6o|%+#o\"|format(8, 8, -8, 8, 8) }}\nhex: {{ \"%#06x|%#06X|%-#6x|% #x\"|format(255, -255, 255, 255) }}\nbool: {{ \"%d|%i|%x|%#o\"|format(true, true, false, true) }}\nprecision: {{ \"%.3d|%08.3d|%-6.3i|%+.3d|%#.3o|%#8.3x|%.0d|%.3d\"|format(3, 3, 3, 3, 8, 10, 0, true) }}"
+info: {}
+input_file: minijinja/tests/inputs/format_int_conversions.txt
+---
+i: 3|    3|3    |00003|+3
+named: 4 items
+octal: 0o10| 0o10|-0o010|0o10  |+0o10
+hex: 0x00ff|-0X0FF|0xff  | 0xff
+bool: 1|1|0|0o1
+precision: 003|00000003|003   |+003|0o010|   0x00a|0|001
