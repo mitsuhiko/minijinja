@@ -347,7 +347,7 @@ impl<'source> CodeGenerator<'source> {
                     self.compile_expr(expr);
                     self.compile_assignment(target);
                 }
-                self.compile_scoped_body(&with_block.body, &[Instruction::PopFrame]);
+                self.compile_body_with_cleanup(&with_block.body, &[Instruction::PopFrame]);
                 self.add(Instruction::PopFrame);
             }
             ast::Stmt::Set(set) => {
@@ -357,12 +357,7 @@ impl<'source> CodeGenerator<'source> {
             }
             ast::Stmt::SetBlock(set_block) => {
                 self.set_line_from_span(set_block.span());
-                self.add(Instruction::BeginCapture(CaptureMode::Capture));
-                self.compile_scoped_body(
-                    &set_block.body,
-                    &[Instruction::EndCapture, Instruction::DiscardTop],
-                );
-                self.add(Instruction::EndCapture);
+                self.compile_captured_body(&set_block.body);
                 if let Some(ref filter) = set_block.filter {
                     self.compile_expr(filter);
                 }
@@ -373,7 +368,7 @@ impl<'source> CodeGenerator<'source> {
                 self.compile_expr(&auto_escape.enabled);
                 self.add(Instruction::PushAutoEscape);
                 self.add(Instruction::PushWith);
-                self.compile_scoped_body(
+                self.compile_body_with_cleanup(
                     &auto_escape.body,
                     &[Instruction::PopFrame, Instruction::PopAutoEscape],
                 );
@@ -382,12 +377,7 @@ impl<'source> CodeGenerator<'source> {
             }
             ast::Stmt::FilterBlock(filter_block) => {
                 self.set_line_from_span(filter_block.span());
-                self.add(Instruction::BeginCapture(CaptureMode::Capture));
-                self.compile_scoped_body(
-                    &filter_block.body,
-                    &[Instruction::EndCapture, Instruction::DiscardTop],
-                );
-                self.add(Instruction::EndCapture);
+                self.compile_captured_body(&filter_block.body);
                 self.compile_expr(&filter_block.filter);
                 self.add_with_span(Instruction::Emit, filter_block.filter_span);
             }
@@ -467,7 +457,24 @@ impl<'source> CodeGenerator<'source> {
         }
     }
 
-    fn compile_scoped_body(
+    /// Captures the output of a body that gets its own scope.
+    fn compile_captured_body(&mut self, body: &[ast::Stmt<'source>]) {
+        self.add(Instruction::BeginCapture(CaptureMode::Capture));
+        self.add(Instruction::PushWith);
+        self.compile_body_with_cleanup(
+            body,
+            &[
+                Instruction::PopFrame,
+                Instruction::EndCapture,
+                Instruction::DiscardTop,
+            ],
+        );
+        self.add(Instruction::PopFrame);
+        self.add(Instruction::EndCapture);
+    }
+
+    /// Compiles a body that `break` and `continue` leave by running `cleanup`.
+    fn compile_body_with_cleanup(
         &mut self,
         body: &[ast::Stmt<'source>],
         _cleanup: &'static [Instruction<'static>],
@@ -481,6 +488,8 @@ impl<'source> CodeGenerator<'source> {
         self.pending_block.pop();
     }
 
+    /// Emits the cleanup of the blocks inside the innermost loop and returns
+    /// the index of that loop.
     #[cfg(feature = "loop_controls")]
     fn unwind_to_loop(&mut self) -> Option<usize> {
         let target = self
