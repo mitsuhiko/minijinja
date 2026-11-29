@@ -737,6 +737,34 @@ func TestIndentAndTojsonWidthArguments(t *testing.T) {
 	}
 }
 
+func TestPositionalSortArgumentErrors(t *testing.T) {
+	env := NewEnvironment()
+
+	// Like in Rust, an argument passed both by position and by keyword, too
+	// many positional arguments and unknown keyword arguments fail.
+	for _, test := range []struct {
+		template string
+		message  string
+	}{
+		{`{{ [2, 1]|sort(true, reverse=false) }}`, "unknown keyword argument 'reverse'"},
+		{`{{ [2, 1]|sort(true, false, none, 1) }}`, "too many arguments"},
+		{`{{ {"a": 1}|dictsort(true, case_sensitive=false) }}`, "unknown keyword argument 'case_sensitive'"},
+		{`{{ {"a": 1}|dictsort(true, "key", false, 1) }}`, "too many arguments"},
+		{`{{ ["b", "A"]|unique(true, case_sensitive=false) }}`, "unknown keyword argument 'case_sensitive'"},
+		{`{{ ["b", "A"]|min(true, none, 1) }}`, "too many arguments"},
+		{`{{ ["b", "A"]|max(false, "x", attribute="y") }}`, "unknown keyword argument 'attribute'"},
+	} {
+		tmpl, err := env.TemplateFromString(test.template)
+		if err != nil {
+			t.Fatalf("parse error for %q: %v", test.template, err)
+		}
+		_, err = tmpl.Render(nil)
+		if err == nil || !strings.Contains(err.Error(), test.message) {
+			t.Errorf("%q: expected error containing %q, got %v", test.template, test.message, err)
+		}
+	}
+}
+
 func TestNumberTestsBeyondInt64(t *testing.T) {
 	env := NewEnvironment()
 

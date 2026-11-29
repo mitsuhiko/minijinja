@@ -838,6 +838,44 @@ fn test_replace_count_errors() {
 }
 
 #[test]
+fn test_positional_sort_args_errors() {
+    let env = Environment::new();
+    for (source, err) in [
+        (
+            r#"{{ [2, 1]|sort(true, reverse=false) }}"#,
+            "unknown keyword argument 'reverse'",
+        ),
+        (
+            r#"{{ [2, 1]|sort(true, false, none, 1) }}"#,
+            "too many arguments",
+        ),
+        (
+            r#"{{ {"a": 1}|dictsort(true, case_sensitive=false) }}"#,
+            "unknown keyword argument 'case_sensitive'",
+        ),
+        (
+            r#"{{ {"a": 1}|dictsort(true, "key", false, 1) }}"#,
+            "too many arguments",
+        ),
+        (
+            r#"{{ ["b", "A"]|unique(true, case_sensitive=false) }}"#,
+            "unknown keyword argument 'case_sensitive'",
+        ),
+        (
+            r#"{{ ["b", "A"]|min(true, none, 1) }}"#,
+            "too many arguments",
+        ),
+        (
+            r#"{{ ["b", "A"]|max(false, "x", attribute="y") }}"#,
+            "unknown keyword argument 'attribute'",
+        ),
+    ] {
+        let rv = env.render_str(source, ()).unwrap_err();
+        assert!(rv.to_string().contains(err), "{source}: {rv}");
+    }
+}
+
+#[test]
 fn test_case_conversions() {
     let env = Environment::new();
     let mut state = env.empty_state();

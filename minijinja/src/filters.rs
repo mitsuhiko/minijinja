@@ -603,12 +603,48 @@ mod builtins {
         dictsort_impl(None, v, kwargs)
     }
 
-    pub(crate) fn dictsort_fueled(
-        state: &State,
-        v: &Value,
-        kwargs: Kwargs,
-    ) -> Result<Value, Error> {
-        dictsort_impl(Some(state), v, kwargs)
+    pub(crate) fn dictsort_fueled(state: &State, v: Value, kwargs: Kwargs) -> Result<Value, Error> {
+        dictsort_impl(Some(state), &v, kwargs)
+    }
+
+    /// Wraps a filter taking keyword arguments so that, like in Jinja2, it
+    /// also takes them by position in the order of `names`.  A positional
+    /// `none` counts as not given.
+    pub(crate) fn with_positional_kwargs(
+        f: fn(&State, Value, Kwargs) -> Result<Value, Error>,
+        names: &'static [&'static str],
+    ) -> Value {
+        Value::from_function(
+            move |state: &State, value: Value, args: Rest<ValueOrKwargs>| {
+                let mut args = args.into_values();
+                let kwargs = args.last().and_then(Kwargs::extract);
+                if kwargs.is_some() {
+                    args.pop();
+                }
+                if args.len() > names.len() {
+                    return Err(Error::from(ErrorKind::TooManyArguments));
+                }
+                let mut merged: Vec<(&str, Value)> = names
+                    .iter()
+                    .copied()
+                    .zip(args)
+                    .filter(|(_, arg)| !arg.is_none() && !arg.is_undefined())
+                    .collect();
+                if let Some(ref kwargs) = kwargs {
+                    for key in kwargs.args() {
+                        // passing an argument both ways fails like an unknown one
+                        if merged.iter().any(|(name, _)| *name == key) {
+                            return Err(Error::new(
+                                ErrorKind::TooManyArguments,
+                                format!("unknown keyword argument '{key}'"),
+                            ));
+                        }
+                        merged.push((key, ok!(kwargs.peek(key))));
+                    }
+                }
+                f(state, value, merged.into_iter().collect())
+            },
+        )
     }
 
     fn dictsort_impl(state: Option<&State>, v: &Value, kwargs: Kwargs) -> Result<Value, Error> {
