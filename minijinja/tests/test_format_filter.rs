@@ -39,10 +39,8 @@ fn test_format_integer_in_decimal() {
         "123 rabbits"
     );
 
-    // precision is ignored
-    // note: in python, ("%4.5d" % 123) expression results in zero-padded '00123',
-    // which seems wrong and so is not repeated in minijinja.
-    assert_eq!(eval_expr(&env, "'%4.5d' | format(123)"), " 123");
+    // precision is the minimum number of digits
+    assert_eq!(eval_expr(&env, "'%4.5d' | format(123)"), "00123");
 
     // check sign
     assert_eq!(format_val(&env, 123, "+d"), "+123");
@@ -302,7 +300,7 @@ fn test_format_bool() {
 
     assert_eq!(format_val(&env, false, "s"), "False");
     assert_eq!(format_val(&env, true, "s"), "True");
-    assert_eq!(format_val(&env, true, ".2d"), "1");
+    assert_eq!(format_val(&env, true, ".2d"), "01");
     assert_eq!(format_val(&env, true, "-5d"), "1    ");
     assert_eq!(format_val(&env, false, "5d"), "    0");
 
