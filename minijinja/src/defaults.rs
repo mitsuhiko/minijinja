@@ -86,7 +86,10 @@ fn build_builtin_filters() -> BTreeMap<Cow<'static, str>, Value> {
         rv.insert("count".into(), length);
         rv.insert(
             "dictsort".into(),
-            Value::from_function(filters::dictsort_fueled),
+            filters::with_positional_kwargs(
+                filters::dictsort_fueled,
+                &["case_sensitive", "by", "reverse"],
+            ),
         );
         rv.insert("items".into(), Value::from_function(filters::items_checked));
         rv.insert(
@@ -106,9 +109,22 @@ fn build_builtin_filters() -> BTreeMap<Cow<'static, str>, Value> {
         rv.insert("attr".into(), Value::from_function(filters::attr));
         rv.insert("first".into(), Value::from_function(filters::first_checked));
         rv.insert("last".into(), Value::from_function(filters::last_fueled));
-        rv.insert("min".into(), Value::from_function(filters::min_with_args));
-        rv.insert("max".into(), Value::from_function(filters::max_with_args));
-        rv.insert("sort".into(), Value::from_function(filters::sort_with_args));
+        let case_attr = &["case_sensitive", "attribute"];
+        rv.insert(
+            "min".into(),
+            filters::with_positional_kwargs(filters::min, case_attr),
+        );
+        rv.insert(
+            "max".into(),
+            filters::with_positional_kwargs(filters::max, case_attr),
+        );
+        rv.insert(
+            "sort".into(),
+            filters::with_positional_kwargs(
+                filters::sort,
+                &["reverse", "case_sensitive", "attribute"],
+            ),
+        );
         rv.insert("list".into(), Value::from_function(filters::list));
         rv.insert("string".into(), Value::from_function(filters::string));
         rv.insert("bool".into(), Value::from_function(filters::bool));
@@ -136,7 +152,7 @@ fn build_builtin_filters() -> BTreeMap<Cow<'static, str>, Value> {
         );
         rv.insert(
             "unique".into(),
-            Value::from_function(filters::unique_with_args),
+            filters::with_positional_kwargs(filters::unique, case_attr),
         );
         rv.insert("chain".into(), Value::from_function(filters::chain));
         rv.insert("zip".into(), Value::from_function(filters::zip));
