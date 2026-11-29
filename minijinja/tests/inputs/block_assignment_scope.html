@@ -1,0 +1,7 @@
+{}
+---
+{% set x = 1 %}{% autoescape false %}{% set x = 2 %}{% set y = 3 %}{{ x }}{{ y }}{% endautoescape %}|{{ x }}|{{ y is undefined }}
+{% filter upper %}{% set x = "a" %}{{ x }}{% endfilter %}|{{ x }}
+{% set captured %}{% set x = 2 %}{{ x }}{% endset %}{{ captured }}|{{ x }}
+{% for i in [0, 1] %}{{ i }}{% autoescape false %}{% set x = 2 %}{% break %}{% endautoescape %}{% endfor %}|{{ x }}|{{ "<" }}
+{% for i in [0, 1] %}{{ i }}{% with %}{% filter upper %}{% set y %}a{% continue %}{% endset %}{% endfilter %}{% endwith %}{% endfor %}|{{ x }}

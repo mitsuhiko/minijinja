@@ -1,0 +1,11 @@
+---
+source: minijinja/tests/test_templates.rs
+description: "{% set x = 1 %}{% autoescape false %}{% set x = 2 %}{% set y = 3 %}{{ x }}{{ y }}{% endautoescape %}|{{ x }}|{{ y is undefined }}\n{% filter upper %}{% set x = \"a\" %}{{ x }}{% endfilter %}|{{ x }}\n{% set captured %}{% set x = 2 %}{{ x }}{% endset %}{{ captured }}|{{ x }}\n{% for i in [0, 1] %}{{ i }}{% autoescape false %}{% set x = 2 %}{% break %}{% endautoescape %}{% endfor %}|{{ x }}|{{ \"<\" }}\n{% for i in [0, 1] %}{{ i }}{% with %}{% filter upper %}{% set y %}a{% continue %}{% endset %}{% endfilter %}{% endwith %}{% endfor %}|{{ x }}"
+info: {}
+input_file: minijinja/tests/inputs/block_assignment_scope.html
+---
+23|1|True
+A|1
+2|1
+0|1|&lt;
+01|1

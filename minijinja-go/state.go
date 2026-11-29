@@ -1884,24 +1884,14 @@ func (s *State) evalSet(set *parser.Set) error {
 }
 
 func (s *State) evalSetBlock(block *parser.SetBlock) error {
-	// Capture output
-	oldOut := s.out
-	builder := &strings.Builder{}
-	s.out = builder
-	for _, stmt := range block.Body {
-		if err := s.evalStmt(stmt); err != nil {
-			s.out = oldOut
-			return err
-		}
+	captured, err := s.captureScopedBody(block.Body)
+	if err != nil {
+		return err
 	}
-	captured := builder.String()
-	s.out = oldOut
-
 	result := value.FromString(captured)
 
 	// Apply filter if present
 	if block.Filter != nil {
-		var err error
 		result, err = s.applyFilter(block.Filter, result)
 		if err != nil {
 			return err
@@ -2372,22 +2362,12 @@ func (s *State) makeMacroCallable(macro *parser.Macro) value.Value {
 }
 
 func (s *State) evalFilterBlock(block *parser.FilterBlock) error {
-	// Capture output
-	oldOut := s.out
-	oldEscape := s.autoEscape
-	builder := &strings.Builder{}
-	s.out = builder
-	for _, stmt := range block.Body {
-		if err := s.evalStmt(stmt); err != nil {
-			s.out = oldOut
-			return err
-		}
+	captured, err := s.captureScopedBody(block.Body)
+	if err != nil {
+		return err
 	}
-	captured := builder.String()
-	s.out = oldOut
-
 	capturedVal := value.FromString(captured)
-	if !oldEscape.IsNone() {
+	if !s.autoEscape.IsNone() {
 		capturedVal = value.FromSafeString(captured)
 	}
 
@@ -2432,14 +2412,32 @@ func (s *State) evalAutoEscape(ae *parser.AutoEscape) error {
 		return NewError(ErrInvalidOperation, "invalid value to autoescape tag").WithSpan(ae.Span())
 	}
 
-	for _, stmt := range ae.Body {
+	err = s.evalScopedBody(ae.Body)
+	s.autoEscape = oldEscape
+	return err
+}
+
+// evalScopedBody evaluates statements in their own variable scope.
+func (s *State) evalScopedBody(body []parser.Stmt) error {
+	s.pushScope()
+	defer s.popScope()
+	for _, stmt := range body {
 		if err := s.evalStmt(stmt); err != nil {
-			s.autoEscape = oldEscape
 			return err
 		}
 	}
-	s.autoEscape = oldEscape
 	return nil
+}
+
+// captureScopedBody evaluates statements in their own variable scope and
+// returns their output.
+func (s *State) captureScopedBody(body []parser.Stmt) (string, error) {
+	oldOut := s.out
+	builder := &strings.Builder{}
+	s.out = builder
+	err := s.evalScopedBody(body)
+	s.out = oldOut
+	return builder.String(), err
 }
 
 func (s *State) evalCallBlock(cb *parser.CallBlock) error {

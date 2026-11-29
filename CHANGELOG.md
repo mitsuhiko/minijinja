@@ -4,6 +4,7 @@ All notable changes to MiniJinja are documented here.
 
 ## Unreleased
 
+* Fixed assignments inside `autoescape`, `filter` and `set` blocks leaking out of the block.  Like in Jinja2, these blocks now have their own scope.  `break` and `continue` inside them, or inside `with` blocks, also no longer corrupt the state of the loop in Rust, which could panic.
 * Fixed the `urlencode` filter percent-encoding `~` as `%7E` in Rust.  Like in Jinja2 and Go, `~` is now kept as an unreserved URL character.
 * The `indent` filter now also accepts a string as the width for Jinja2 compatibility, which is used as the indentation instead of spaces, so `indent("> ")` quotes a block.
 * Fixed the integer conversions of the `format` filter to match Python.  In Go, `%i` printed `%!i(int64=3)`, `%#o` printed `010` instead of `0o10`, zero padding ignored the `0x`/`0o` prefix and booleans failed with "invalid format spec".  In Rust, a precision did not set the minimum number of digits, so `"%.3d"|format(3)` is now `003`.
