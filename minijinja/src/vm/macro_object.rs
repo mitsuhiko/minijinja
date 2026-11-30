@@ -121,7 +121,9 @@ impl Object for Macro {
             ));
         }
 
-        let (arg_values, caller) = ok!(self.prepare_args(args));
+        let (mut arg_values, caller) = ok!(self.prepare_args(args));
+        // the macro pops its arguments in order
+        arg_values.reverse();
         let mut rv = String::new();
         ok!(vm::eval_macro(
             state,

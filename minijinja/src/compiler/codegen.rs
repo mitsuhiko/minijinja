@@ -524,9 +524,12 @@ impl<'source> CodeGenerator<'source> {
         use crate::compiler::instructions::MACRO_CALLER;
         self.set_line_from_span(macro_decl.span());
         let instr = self.add(Instruction::Jump(!0));
-        let mut defaults_iter = macro_decl.defaults.iter().rev();
-        for arg in macro_decl.args.iter().rev() {
-            if let Some(default) = defaults_iter.next() {
+        // the arguments are on the stack with the first one on top, so they are
+        // assigned in order and a default can refer to the arguments before it.
+        let first_default = macro_decl.args.len() - macro_decl.defaults.len();
+        for (idx, arg) in macro_decl.args.iter().enumerate() {
+            if idx >= first_default {
+                let default = &macro_decl.defaults[idx - first_default];
                 self.add(Instruction::DupTop);
                 self.add(Instruction::IsUndefined);
                 self.start_if();

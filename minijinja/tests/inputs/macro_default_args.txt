@@ -1,0 +1,15 @@
+{}
+---
+{%- macro same(a, b=a) %}{{ a }}|{{ b }}{% endmacro -%}
+{%- macro chained(a, b=a + 1, c=b + 1) %}{{ a }}|{{ b }}|{{ c }}{% endmacro -%}
+{%- macro with_caller(a, b=a) %}{{ b }}|{{ caller(b) }}{% endmacro -%}
+{%- set a = "outer" -%}
+{{ same(1) }}
+{{ same(1, 2) }}
+{{ same(a=1) }}
+{{ same(b=2, a=1) }}
+{{ chained(1) }}
+{{ chained(1, c=5) }}
+{{ chained(1, b=5) }}
+{% call(x) with_caller(1) %}<{{ x }}>{% endcall %}
+{% call(x, y=x) with_caller(1) %}<{{ x }}{{ y }}>{% endcall %}
