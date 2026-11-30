@@ -549,10 +549,12 @@ mod builtins {
     /// to an outer scope. Initial values can be provided as a dict, as keyword arguments,
     /// or both (same behavior as [`dict`]).
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
-    pub fn namespace(defaults: Option<crate::value::ValueOrKwargs>) -> Result<Value, Error> {
+    pub fn namespace(
+        defaults: Option<Value>,
+        update_with: crate::value::Kwargs,
+    ) -> Result<Value, Error> {
         let ns = crate::value::namespace_object::Namespace::default();
         if let Some(defaults) = defaults {
-            let defaults = defaults.into_value();
             if let Some(pairs) = defaults
                 .as_object()
                 .filter(|x| matches!(x.repr(), ObjectRepr::Map))
@@ -572,6 +574,12 @@ mod builtins {
                         defaults.kind()
                     ),
                 ));
+            }
+        }
+        // keyword arguments are applied after the dict, so they win (like in Jinja2)
+        for (key, value) in update_with.values.iter() {
+            if let Some(key) = key.as_str() {
+                ns.set_value(key, value.clone());
             }
         }
         Ok(Value::from_object(ns))
