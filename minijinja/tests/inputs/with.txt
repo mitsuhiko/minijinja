@@ -37,3 +37,11 @@
 {% with (foo, bar) = (1, 2), b=foo, c=bar %}
   {{ foo }}|{{ bar }}|{{ b }}|{{ c }}
 {% endwith %}
+
+{% with a=1, a=2 %}
+  {{ a }}
+{% endwith %}
+
+{% with (a, b) = (1, 2), a=3 %}
+  {{ a }}|{{ b }}
+{% endwith %}

@@ -345,8 +345,15 @@ impl<'source> CodeGenerator<'source> {
                 for (_, expr) in &with_block.assignments {
                     self.compile_expr(expr);
                 }
+                let len = with_block.assignments.len();
+                if len > 1 {
+                    self.add(Instruction::BuildList(Some(len)));
+                }
                 self.add(Instruction::PushWith);
-                for (target, _) in with_block.assignments.iter().rev() {
+                if len > 1 {
+                    self.add(Instruction::UnpackList(len));
+                }
+                for (target, _) in &with_block.assignments {
                     self.compile_assignment(target);
                 }
                 self.compile_body_with_cleanup(&with_block.body, &[Instruction::PopFrame]);

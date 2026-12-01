@@ -803,6 +803,20 @@ fn test_with_outer_scope_evaluation() {
         "1/outer"
     );
 
+    assert_eq!(
+        env.render_str("{% with a=1, a=2 %}{{ a }}{% endwith %}", ())
+            .unwrap(),
+        "2"
+    );
+    assert_eq!(
+        env.render_str(
+            "{% with (a, b) = (1, 2), a=3 %}{{ a }}/{{ b }}{% endwith %}",
+            ()
+        )
+        .unwrap(),
+        "3/2"
+    );
+
     let macro_tmpl = "{% set a = 'outer' %}{% macro m() %}{% with a=1, b=a %}{{ a }}/{{ b }}{% endwith %}{% endmacro %}{{ m() }}";
     assert_eq!(env.render_str(macro_tmpl, ()).unwrap(), "1/outer");
 
