@@ -342,9 +342,11 @@ impl<'source> CodeGenerator<'source> {
             }
             ast::Stmt::WithBlock(with_block) => {
                 self.set_line_from_span(with_block.span());
-                self.add(Instruction::PushWith);
-                for (target, expr) in &with_block.assignments {
+                for (_, expr) in &with_block.assignments {
                     self.compile_expr(expr);
+                }
+                self.add(Instruction::PushWith);
+                for (target, _) in with_block.assignments.iter().rev() {
                     self.compile_assignment(target);
                 }
                 self.compile_body_with_cleanup(&with_block.body, &[Instruction::PopFrame]);

@@ -1858,15 +1858,20 @@ func (s *State) evalIfCond(cond *parser.IfCond) error {
 }
 
 func (s *State) evalWithBlock(block *parser.WithBlock) error {
-	s.pushScope()
-	defer s.popScope()
-
-	for _, assign := range block.Assignments {
+	vals := make([]value.Value, len(block.Assignments))
+	for i, assign := range block.Assignments {
 		val, err := s.evalExpr(assign.Value)
 		if err != nil {
 			return err
 		}
-		if err := s.unpackTarget(assign.Target, val); err != nil {
+		vals[i] = val
+	}
+
+	s.pushScope()
+	defer s.popScope()
+
+	for i, assign := range block.Assignments {
+		if err := s.unpackTarget(assign.Target, vals[i]); err != nil {
 			return err
 		}
 	}

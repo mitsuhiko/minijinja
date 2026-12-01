@@ -795,6 +795,34 @@ fn test_undeclared_variables_macro_bug() {
 }
 
 #[test]
+fn test_with_outer_scope_evaluation() {
+    let mut env = Environment::new();
+    let tmpl = "{% with a=1, b=a %}{{ a }}/{{ b }}{% endwith %}";
+    assert_eq!(
+        env.render_str(tmpl, context!(a => "outer")).unwrap(),
+        "1/outer"
+    );
+
+    let macro_tmpl = "{% set a = 'outer' %}{% macro m() %}{% with a=1, b=a %}{{ a }}/{{ b }}{% endwith %}{% endmacro %}{{ m() }}";
+    assert_eq!(env.render_str(macro_tmpl, ()).unwrap(), "1/outer");
+
+    env.add_template(
+        "with_undeclared",
+        "{% with a=1, b=a.x %}{{ a }}/{{ b }}{% endwith %}",
+    )
+    .unwrap();
+    let t = env.get_template("with_undeclared").unwrap();
+    assert_eq!(
+        t.undeclared_variables(false),
+        ["a"].into_iter().map(|x| x.to_string()).collect()
+    );
+    assert_eq!(
+        t.undeclared_variables(true),
+        ["a.x"].into_iter().map(|x| x.to_string()).collect()
+    );
+}
+
+#[test]
 fn test_block_fragments() {
     let mut env = Environment::new();
     env.add_template(

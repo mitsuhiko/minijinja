@@ -29,3 +29,11 @@
 {% with ((a,), b, c) = tuple2 %}
   {{ a }}|{{ b }}|{{ c }}
 {% endwith %}
+
+{% with foo=1, b=foo %}
+  {{ foo }}|{{ b }}
+{% endwith %}
+
+{% with (foo, bar) = (1, 2), b=foo, c=bar %}
+  {{ foo }}|{{ bar }}|{{ b }}|{{ c }}
+{% endwith %}
