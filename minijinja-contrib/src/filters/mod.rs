@@ -141,6 +141,21 @@ pub fn filesizeformat(value: f64, binary: Option<bool>) -> String {
     }
 }
 
+/// The `filesizeformat` filter as registered, which also accepts `binary` as
+/// a keyword argument like in Jinja2.
+pub(crate) fn filesizeformat_with_args(
+    value: f64,
+    binary: Option<bool>,
+    kwargs: Kwargs,
+) -> Result<String, Error> {
+    let binary = match binary {
+        Some(binary) => Some(binary),
+        None => kwargs.get::<Option<bool>>("binary")?,
+    };
+    kwargs.assert_all_used()?;
+    Ok(filesizeformat(value, binary))
+}
+
 /// Returns a truncated copy of the string.
 ///
 /// The string will be truncated to the specified length, with an ellipsis

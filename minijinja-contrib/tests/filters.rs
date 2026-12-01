@@ -134,6 +134,28 @@ fn test_filesizeformat() {
 }
 
 #[test]
+fn test_filesizeformat_binary_keyword() {
+    let mut env = Environment::new();
+    minijinja_contrib::add_to_environment(&mut env);
+
+    let render = |template: &str| env.render_str(template, ());
+    assert_eq!(
+        render("{{ 1024|filesizeformat(binary=true) }}").unwrap(),
+        "1.0 KiB"
+    );
+    assert_eq!(
+        render("{{ 1024|filesizeformat(binary=false) }}").unwrap(),
+        "1.0 kB"
+    );
+    assert_eq!(
+        render("{{ 1024|filesizeformat(true) }}").unwrap(),
+        "1.0 KiB"
+    );
+    assert_eq!(render("{{ 1024|filesizeformat }}").unwrap(), "1.0 kB");
+    assert!(render("{{ 1024|filesizeformat(foo=true) }}").is_err());
+}
+
+#[test]
 fn test_truncate() {
     use minijinja::render;
     use minijinja_contrib::filters::truncate;
