@@ -389,7 +389,7 @@ fn wordwrap_impl(
     break_on_hyphens: Option<bool>,
     kwargs: Kwargs,
 ) -> Result<Value, Error> {
-    use textwrap::{wrap, Options as WrapOptions, WordSplitter};
+    use textwrap::{Options as WrapOptions, WordSplitter};
     let s = value.as_str().unwrap_or_default();
 
     let width = match width {
@@ -441,7 +441,7 @@ fn wordwrap_impl(
             }
             if !p.trim().is_empty() {
                 // Wrap the paragraph and join with wrapstring
-                let wrapped = wrap(p, &options);
+                let wrapped = wrap_paragraph(p, width, break_long_words, &options);
                 for (j, line) in wrapped.iter().enumerate() {
                     if j > 0 {
                         acc.push_str(wrapstring);
@@ -452,6 +452,41 @@ fn wordwrap_impl(
             acc
         },
     )))
+}
+
+/// Wraps one paragraph like Python's `textwrap`, which Jinja2 uses.
+///
+/// `textwrap` puts the leading whitespace of a paragraph on a line of its own
+/// when the first word does not fit after it. Python drops that line instead
+/// of emitting an empty one, and with `break_long_words` it fills the rest of
+/// the first line with the start of a word that is longer than a whole line.
+#[cfg(feature = "wordwrap")]
+fn wrap_paragraph<'a>(
+    p: &'a str,
+    width: usize,
+    break_long_words: bool,
+    options: &textwrap::Options<'_>,
+) -> Vec<std::borrow::Cow<'a, str>> {
+    let rest = p.trim_start();
+    let indent = &p[..p.len() - rest.len()];
+    let indent_len = indent.chars().count();
+    let first_word = rest.split(char::is_whitespace).next().unwrap_or_default();
+
+    if break_long_words && indent_len < width && first_word.chars().count() > width {
+        let split = first_word
+            .char_indices()
+            .nth(width - indent_len)
+            .map_or(first_word.len(), |(idx, _)| idx);
+        let mut lines = vec![std::borrow::Cow::Borrowed(&p[..indent.len() + split])];
+        lines.extend(textwrap::wrap(&rest[split..], options));
+        return lines;
+    }
+
+    let mut lines = textwrap::wrap(p, options);
+    if lines.len() > 1 && lines[0].trim().is_empty() {
+        lines.remove(0);
+    }
+    lines
 }
 
 /// Performs HTML tag stripping and unescaping.
