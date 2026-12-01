@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use minijinja::value::Value;
-use minijinja::value::{from_args, Object, ObjectRepr};
+use minijinja::value::{from_args, Object, ObjectRepr, Rest, ValueKind};
 use minijinja::{Error, ErrorKind, State};
 
 /// Returns the current time in UTC as unix timestamp.
@@ -32,7 +32,11 @@ pub fn now() -> Value {
 /// {% endfor %}
 /// </ul>
 /// ```
-pub fn cycler(items: Vec<Value>) -> Result<Value, Error> {
+///
+/// `next()` returns the next value, `current` is the value that `next()`
+/// returns next, and `reset()` goes back to the first value.  A single list
+/// is also accepted for the values, as in `cycler(["odd", "even"])`.
+pub fn cycler(items: Rest<Value>) -> Result<Value, Error> {
     #[derive(Debug)]
     pub struct Cycler {
         items: Vec<Value>,
@@ -42,6 +46,13 @@ pub fn cycler(items: Vec<Value>) -> Result<Value, Error> {
     impl Object for Cycler {
         fn repr(self: &Arc<Self>) -> ObjectRepr {
             ObjectRepr::Plain
+        }
+
+        fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+            match key.as_str()? {
+                "current" => Some(self.items[self.pos.load(Ordering::Relaxed)].clone()),
+                _ => None,
+            }
         }
 
         fn call_method(
@@ -58,10 +69,22 @@ pub fn cycler(items: Vec<Value>) -> Result<Value, Error> {
                         .store((idx + 1) % self.items.len(), Ordering::Relaxed);
                     Ok(self.items[idx].clone())
                 }
+                "reset" => {
+                    let () = from_args(args)?;
+                    self.pos.store(0, Ordering::Relaxed);
+                    Ok(Value::from(()))
+                }
                 _ => Err(Error::from(ErrorKind::UnknownMethod)),
             }
         }
     }
+
+    // Like in Jinja2 the values are passed as arguments.  A single list is
+    // taken as the values too, as earlier versions only accepted that form.
+    let items = match items.as_slice() {
+        [single] if single.kind() == ValueKind::Seq => single.try_iter()?.collect(),
+        _ => items.0,
+    };
 
     if items.is_empty() {
         Err(Error::new(

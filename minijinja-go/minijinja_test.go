@@ -2312,6 +2312,35 @@ func TestCallableObject(t *testing.T) {
 	}
 }
 
+func TestCyclerLikeJinja2(t *testing.T) {
+	env := NewEnvironment()
+	// the outputs of Jinja2 3.1.6, and of Rust
+	for _, tc := range []struct{ tmpl, want string }{
+		{`{% set c = cycler(1, 2, 3) %}{{ c.current }}{{ c.next() }}{{ c.current }}{{ c.next() }}{{ c.current }}`, "11223"},
+		{`{% set c = cycler("a", "b") %}{{ c.next() }}{% do c.reset() %}{{ c.next() }}{{ c.current }}`, "aab"},
+		{`{% set c = cycler([1, 2]) %}{{ c.next() }}{{ c.next() }}{{ c.next() }}`, "121"},
+	} {
+		tmpl, err := env.TemplateFromString(tc.tmpl)
+		if err != nil {
+			t.Fatalf("parse error: %v", err)
+		}
+		result, err := tmpl.Render(nil)
+		if err != nil {
+			t.Fatalf("render error for %q: %v", tc.tmpl, err)
+		}
+		if result != tc.want {
+			t.Errorf("%q: expected %q, got %q", tc.tmpl, tc.want, result)
+		}
+	}
+	tmpl, err := env.TemplateFromString(`{{ cycler() }}`)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if _, err := tmpl.Render(nil); err == nil {
+		t.Errorf("expected an error for cycler() without values")
+	}
+}
+
 func TestJoinerCallable(t *testing.T) {
 	env := NewEnvironment()
 

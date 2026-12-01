@@ -4,6 +4,7 @@ All notable changes to MiniJinja are documented here.
 
 ## Unreleased
 
+* The `cycler` function in `minijinja-contrib` now takes its values as arguments like in Jinja2 and as its documentation shows, so `cycler("odd", "even")` no longer fails with "not iterable".  A single list is still taken as the values, as before in Rust, and now also in Go.  It also gained Jinja2's `reset()` method and `current` attribute.  In Go, `current` now returns the value that `next()` returns next instead of the previous one, and `cycler()` without values fails like in Rust.
 * The `filesizeformat` filter in `minijinja-contrib` now also accepts `binary` as a keyword argument for Jinja2 compatibility, so `filesizeformat(binary=true)` no longer fails with "cannot convert map to bool".  This applies to the filter registered by `add_to_environment`; the public `filesizeformat` function is unchanged.
 * Fixed the `wordwrap` filter in `minijinja-contrib` starting with an empty line when a paragraph begins with whitespace and its first word does not fit after it, such as `"  hello world"|wordwrap(6)`.  Like in Jinja2, the whitespace is dropped in that case (`"hello\nworld"`), and a first word longer than the whole width fills the rest of the first line (`"  leading"|wordwrap(5)` is `"  lea\nding"`).
 * Fixed assignments inside `autoescape`, `filter` and `set` blocks leaking out of the block.  Like in Jinja2, these blocks now have their own scope.  `break` and `continue` inside them, or inside `with` blocks, also no longer corrupt the state of the loop in Rust, which could panic.

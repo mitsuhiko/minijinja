@@ -232,6 +232,15 @@ func fnDict(state *State, args []value.Value, kwargs map[string]value.Value) (va
 }
 
 func fnCycler(_ *State, args []value.Value, _ map[string]value.Value) (value.Value, error) {
+	// Like in Rust, a single list is taken as the values.
+	if len(args) == 1 && args[0].Kind() == value.KindSeq {
+		if items, ok := args[0].AsSlice(); ok {
+			args = items
+		}
+	}
+	if len(args) == 0 {
+		return value.Undefined(), NewError(ErrInvalidOperation, "at least one value required")
+	}
 	return value.FromObject(&cyclerObject{
 		items: args,
 		index: 0,
@@ -249,14 +258,11 @@ func (c *cyclerObject) GetAttr(name string) value.Value {
 	case "next":
 		return value.FromCallable(&cyclerNextCallable{cycler: c})
 	case "current":
+		// Like in Jinja2, the value that next() returns next.
 		if len(c.items) == 0 {
 			return value.Undefined()
 		}
-		idx := c.index
-		if idx == 0 {
-			idx = len(c.items)
-		}
-		return c.items[idx-1]
+		return c.items[c.index]
 	case "reset":
 		return value.FromCallable(&cyclerResetCallable{cycler: c})
 	}

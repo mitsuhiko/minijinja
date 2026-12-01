@@ -20,6 +20,28 @@ cycler: {{ c }}"), @r###"
 }
 
 #[test]
+fn test_cycler_arguments() {
+    let mut env = Environment::new();
+    env.add_function("cycler", cycler);
+
+    // the outputs of Jinja2 3.1.6
+    assert_snapshot!(
+        render!(in env, r#"{% set c = cycler("odd", "even") %}{{ c.next() }} {{ c.next() }} {{ c.next() }}"#),
+        @"odd even odd"
+    );
+    assert_snapshot!(
+        render!(in env, r"{% set c = cycler(1, 2, 3) %}{{ c.current }}{{ c.next() }}{{ c.current }}{{ c.next() }}{{ c.current }}"),
+        @"11223"
+    );
+    assert_snapshot!(
+        render!(in env, r#"{% set c = cycler("a", "b") %}{{ c.next() }}{% do c.reset() %}{{ c.next() }}{{ c.current }}"#),
+        @"aab"
+    );
+    let err = env.render_str("{{ cycler() }}", ()).unwrap_err();
+    assert_eq!(err.kind(), minijinja::ErrorKind::InvalidOperation);
+}
+
+#[test]
 fn test_joiner() {
     let mut env = Environment::new();
     env.add_function("joiner", joiner);
