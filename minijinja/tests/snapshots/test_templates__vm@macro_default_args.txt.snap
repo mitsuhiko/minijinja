@@ -1,0 +1,21 @@
+---
+source: minijinja/tests/test_templates.rs
+description: "{%- macro same(a, b=a) %}{{ a }}|{{ b }}{% endmacro -%}\n{%- macro chained(a, b=a + 1, c=b + 1) %}{{ a }}|{{ b }}|{{ c }}{% endmacro -%}\n{%- macro all_defaults(a=1, b=a * 2, c=a + b) %}{{ a }}|{{ b }}|{{ c }}{% endmacro -%}\n{%- macro later(b=a, a=3) %}{{ a }}|{{ b }}{% endmacro -%}\n{%- macro with_caller(a, b=a) %}{{ b }}|{{ caller(b) }}{% endmacro -%}\n{%- set a = \"outer\" -%}\n{{ same(1) }}\n{{ same(1, 2) }}\n{{ same(a=1) }}\n{{ same(b=2, a=1) }}\n{{ same() }}\n{{ chained(1) }}\n{{ chained(1, c=5) }}\n{{ chained(1, b=5) }}\n{{ all_defaults() }}\n{{ all_defaults(2) }}\n{{ all_defaults(b=10) }}\n{{ later() }}\n{{ later(a=5) }}\n{% call(x) with_caller(1) %}<{{ x }}>{% endcall %}\n{% call(x, y=x) with_caller(1) %}<{{ x }}{{ y }}>{% endcall %}"
+info: {}
+input_file: minijinja/tests/inputs/macro_default_args.txt
+---
+1|1
+1|2
+1|1
+1|2
+|
+1|2|3
+1|2|5
+1|5|6
+1|2|3
+2|4|6
+1|10|11
+3|
+5|5
+1|<1>
+1|<11>

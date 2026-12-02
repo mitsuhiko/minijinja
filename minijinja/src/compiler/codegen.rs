@@ -524,17 +524,22 @@ impl<'source> CodeGenerator<'source> {
         use crate::compiler::instructions::MACRO_CALLER;
         self.set_line_from_span(macro_decl.span());
         let instr = self.add(Instruction::Jump(!0));
-        let mut defaults_iter = macro_decl.defaults.iter().rev();
         for arg in macro_decl.args.iter().rev() {
-            if let Some(default) = defaults_iter.next() {
-                self.add(Instruction::DupTop);
-                self.add(Instruction::IsUndefined);
-                self.start_if();
-                self.add(Instruction::DiscardTop);
-                self.compile_expr(default);
-                self.end_if();
-            }
             self.compile_assignment(arg);
+        }
+        // like in Jinja2, the defaults are evaluated in order once all arguments
+        // are assigned, so they can refer to the arguments before them.
+        let first_default = macro_decl.args.len() - macro_decl.defaults.len();
+        for (arg, default) in macro_decl.args[first_default..]
+            .iter()
+            .zip(&macro_decl.defaults)
+        {
+            self.compile_expr(arg);
+            self.add(Instruction::IsUndefined);
+            self.start_if();
+            self.compile_expr(default);
+            self.compile_assignment(arg);
+            self.end_if();
         }
         for node in &macro_decl.body {
             self.compile_stmt(node);
