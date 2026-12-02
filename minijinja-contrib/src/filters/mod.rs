@@ -389,7 +389,7 @@ fn wordwrap_impl(
     break_on_hyphens: Option<bool>,
     kwargs: Kwargs,
 ) -> Result<Value, Error> {
-    use textwrap::{wrap, Options as WrapOptions, WordSplitter};
+    use textwrap::{Options as WrapOptions, WordSplitter};
     let s = value.as_str().unwrap_or_default();
 
     let width = match width {
@@ -441,7 +441,7 @@ fn wordwrap_impl(
             }
             if !p.trim().is_empty() {
                 // Wrap the paragraph and join with wrapstring
-                let wrapped = wrap(p, &options);
+                let wrapped = wrap_paragraph(p, &options);
                 for (j, line) in wrapped.iter().enumerate() {
                     if j > 0 {
                         acc.push_str(wrapstring);
@@ -452,6 +452,62 @@ fn wordwrap_impl(
             acc
         },
     )))
+}
+
+/// Wraps one paragraph like Python's `textwrap`, which Jinja2 uses.
+///
+/// `textwrap` puts the leading whitespace of a paragraph on a line of its own
+/// when the first word does not fit after it.  Python drops that line instead,
+/// and with `break_long_words` it fills the rest of the first line with the
+/// start of a word that is longer than a whole line.
+#[cfg(feature = "wordwrap")]
+fn wrap_paragraph<'a>(
+    p: &'a str,
+    options: &textwrap::Options<'_>,
+) -> Vec<std::borrow::Cow<'a, str>> {
+    use textwrap::core::display_width;
+
+    let rest = p.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let indent = &p[..p.len() - rest.len()];
+    let indent_width = display_width(indent);
+
+    if options.break_words && !indent.is_empty() && indent_width < options.width {
+        let word = rest
+            .split(|c: char| c.is_ascii_whitespace())
+            .next()
+            .unwrap_or_default();
+        let fragment = match options.word_splitter.split_points(word).first() {
+            Some(&idx) => &word[..idx],
+            None => word,
+        };
+        if display_width(fragment) > options.width {
+            let mut space_left = options.width - indent_width;
+            let mut split = 0;
+            for c in fragment.chars() {
+                let char_width = display_width(c.encode_utf8(&mut [0; 4]));
+                if char_width > space_left {
+                    break;
+                }
+                space_left -= char_width;
+                split += c.len_utf8();
+            }
+            if split > 0 {
+                let mut lines = vec![std::borrow::Cow::Borrowed(&p[..indent.len() + split])];
+                lines.extend(textwrap::wrap(&rest[split..], options));
+                return lines;
+            }
+        }
+    }
+
+    let mut lines = textwrap::wrap(p, options);
+    if lines.len() > 1
+        && lines[0]
+            .trim_matches(|c: char| c.is_ascii_whitespace())
+            .is_empty()
+    {
+        lines.remove(0);
+    }
+    lines
 }
 
 /// Performs HTML tag stripping and unescaping.

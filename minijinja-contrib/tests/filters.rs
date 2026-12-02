@@ -156,6 +156,34 @@ fn test_filesizeformat_binary_keyword() {
 }
 
 #[test]
+#[cfg(feature = "wordwrap")]
+fn test_wordwrap_leading_whitespace() {
+    use minijinja::context;
+    use minijinja_contrib::filters::wordwrap;
+
+    let mut env = Environment::new();
+    env.add_filter("wordwrap", wordwrap);
+
+    // input, width and the output of Jinja2 3.1.6
+    for (text, width, expected) in [
+        ("  leading", 5, "  lea\nding"),
+        ("   abcdefgh", 4, "   a\nbcde\nfgh"),
+        ("  hello world", 6, "hello\nworld"),
+        ("    hi there", 5, "hi\nthere"),
+        ("  a", 1, "a"),
+        ("  leading", 9, "  leading"),
+        ("  hello world foo", 8, "  hello\nworld\nfoo"),
+        ("  ab-cdefgh", 8, "  ab-\ncdefgh"),
+        ("  abcdef-ghijkl", 10, "  abcdef-\nghijkl"),
+    ] {
+        let rendered = env
+            .render_str("{{ text|wordwrap(width=width) }}", context! { text, width })
+            .unwrap();
+        assert_eq!(rendered, expected, "{text:?} wrapped at {width}");
+    }
+}
+
+#[test]
 fn test_truncate() {
     use minijinja::render;
     use minijinja_contrib::filters::truncate;
