@@ -1533,7 +1533,7 @@ func FilterSort(state State, val value.Value, args []value.Value, kwargs map[str
 		if !caseSensitive {
 			if s1, ok1 := a.AsString(); ok1 {
 				if s2, ok2 := b.AsString(); ok2 {
-					cmp := strings.Compare(strings.ToLower(s1), strings.ToLower(s2))
+					cmp := compareLower(s1, s2)
 					if reverse {
 						return cmp > 0
 					}
@@ -2709,7 +2709,7 @@ func compareGroupBy(a, b value.Value, caseSensitive bool) int {
 			if s2, ok := b.AsString(); ok {
 				// Strings differing only in case compare equal so that the
 				// stable sort keeps them in their original order.
-				return strings.Compare(strings.ToLower(s1), strings.ToLower(s2))
+				return compareLower(s1, s2)
 			}
 		}
 	}
@@ -2717,6 +2717,43 @@ func compareGroupBy(a, b value.Value, caseSensitive bool) int {
 		return cmp
 	}
 	return strings.Compare(a.Repr(), b.Repr())
+}
+
+// compareLower compares two strings like
+// strings.Compare(strings.ToLower(a), strings.ToLower(b)) without
+// allocating the lowercased strings.
+func compareLower(a, b string) int {
+	for a != "" && b != "" {
+		ra, na := lowerRune(a)
+		rb, nb := lowerRune(b)
+		if ra != rb {
+			if ra < rb {
+				return -1
+			}
+			return 1
+		}
+		a, b = a[na:], b[nb:]
+	}
+	switch {
+	case a != "":
+		return 1
+	case b != "":
+		return -1
+	}
+	return 0
+}
+
+// lowerRune decodes the first rune of s like strings.ToLower sees it and
+// returns it lowercased together with its length in bytes.
+func lowerRune(s string) (rune, int) {
+	if c := s[0]; c < utf8.RuneSelf {
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		return rune(c), 1
+	}
+	r, n := utf8.DecodeRuneInString(s)
+	return unicode.ToLower(r), n
 }
 
 func groupByEqual(a, b value.Value, caseSensitive bool) bool {
@@ -3570,7 +3607,7 @@ func FilterDictSort(state State, val value.Value, args []value.Value, kwargs map
 		if !caseSensitive {
 			if s1, ok := a.AsString(); ok {
 				if s2, ok := b.AsString(); ok {
-					lowerCmp := strings.Compare(strings.ToLower(s1), strings.ToLower(s2))
+					lowerCmp := compareLower(s1, s2)
 					if lowerCmp != 0 {
 						return lowerCmp
 					}
