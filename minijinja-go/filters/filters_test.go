@@ -191,3 +191,24 @@ func TestCaseConversions(t *testing.T) {
 		}
 	}
 }
+
+func TestCompareLower(t *testing.T) {
+	parts := []string{"", "a", "A", "Z", "z", "_", "[", "ä", "Ä", "ß", "İ", "ǅ", "日", "\xff", "\ufffd"}
+	var inputs []string
+	for _, x := range parts {
+		for _, y := range parts {
+			inputs = append(inputs, x+y)
+		}
+	}
+	for _, a := range inputs {
+		for _, b := range inputs {
+			want := strings.Compare(strings.ToLower(a), strings.ToLower(b))
+			if got := compareLower(a, b); got != want {
+				t.Errorf("compareLower(%q, %q) = %d, want %d", a, b, got, want)
+			}
+		}
+	}
+	if n := testing.AllocsPerRun(10, func() { compareLower("Hello Wörld", "HELLO WÖRLD") }); n != 0 {
+		t.Errorf("compareLower allocated %v times", n)
+	}
+}

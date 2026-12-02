@@ -573,7 +573,9 @@ mod builtins {
                 }
                 #[cfg(not(feature = "unicode"))]
                 {
-                    a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase())
+                    a.bytes()
+                        .map(|c| c.to_ascii_lowercase())
+                        .cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
                 }
             } else {
                 a.cmp(b)
