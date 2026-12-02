@@ -29,6 +29,7 @@ All notable changes to MiniJinja are documented here.
 * Fixed the `int` filter ignoring a base of 0.  Like in Jinja2, `base=0` now picks the base from the `0b`, `0o` or `0x` prefix of the string, or 10 without one, so `"0x1f"|int(base=0)` is 31.  Before, it failed or returned the default.
 * Fixed later assignments in a `with` block seeing the values of earlier ones from the same tag, such as `a` in `{% with a=1, b=a %}`.  Like in Jinja2, all values are now evaluated against the outer scope, so `b` is the outer `a`, in Rust and Go, and `undeclared_variables` reports `a` for such a template.
 * Improved the performance of the `sort`, `dictsort`, `groupby`, `min` and `max` filters when comparing strings case-insensitively.  The comparison no longer allocates lowercased copies of both strings for every comparison, which made sorting a list of strings several times slower.  In Go, this applies to `sort`, `dictsort` and `groupby`.
+* Improved the performance of comparing values of different types in Rust, such as a string with `none` or a list with a string, which `==`, `<`, `in` and the `sort` filter do.  Such comparisons no longer build and discard an error internally, which made an `in` test against a long list of strings about three times slower.
 
 ## 3.1.0
 
