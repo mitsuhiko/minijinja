@@ -29,3 +29,24 @@
 {% with ((a,), b, c) = tuple2 %}
   {{ a }}|{{ b }}|{{ c }}
 {% endwith %}
+
+{% with foo=1, b=foo %}
+  {{ foo }}|{{ b }}
+{% endwith %}
+
+{% with (foo, bar) = (1, 2), b=foo, c=bar %}
+  {{ foo }}|{{ bar }}|{{ b }}|{{ c }}
+{% endwith %}
+
+{% with a=1, a=2 %}
+  {{ a }}
+{% endwith %}
+
+{% with (a, b) = (1, 2), a=3 %}
+  {{ a }}|{{ b }}
+{% endwith %}
+
+{% macro m() %}{% with foo=1, b=foo %}{{ foo }}|{{ b }}{% endwith %}{% endmacro %}
+{{- m() }}
+
+{% with foo=1, b=foo %}{% macro m2() %}{{ foo }}|{{ b }}{% endmacro %}{{ m2() }}{% endwith %}

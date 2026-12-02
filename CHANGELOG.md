@@ -25,6 +25,7 @@ All notable changes to MiniJinja are documented here.
 * Fixed `loop.length`, `loop.revindex`, `loop.revindex0` and `loop.last` when looping over a string in Rust.  The length was treated as unknown, so `loop.last` was always false and the others were undefined.
 * Fixed `namespace()` failing with "too many arguments" in Rust when it is given both a dict and keyword arguments, such as `namespace({"a": 1}, b=2)`.  Like in Jinja2 and Go, the keyword arguments are now added to the values of the dict and override them.  This applies to the `namespace` function registered in the environment; the public `minijinja::functions::namespace` function keeps its signature and takes either a dict or keyword arguments.  In Go, `namespace()` now fails with "too many arguments" when given more than one positional argument instead of ignoring the extra ones, and a value that is not a dict fails with the same "expected object or keyword arguments" error as in Rust.
 * Fixed the `int` filter ignoring a base of 0.  Like in Jinja2, `base=0` now picks the base from the `0b`, `0o` or `0x` prefix of the string, or 10 without one, so `"0x1f"|int(base=0)` is 31.  Before, it failed or returned the default.
+* Fixed later assignments in a `with` block seeing the values of earlier ones from the same tag, such as `a` in `{% with a=1, b=a %}`.  Like in Jinja2, all values are now evaluated against the outer scope, so `b` is the outer `a`, in Rust and Go, and `undeclared_variables` reports `a` for such a template.
 
 ## 3.1.0
 

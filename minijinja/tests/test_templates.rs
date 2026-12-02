@@ -795,6 +795,22 @@ fn test_undeclared_variables_macro_bug() {
 }
 
 #[test]
+fn test_with_undeclared_variables() {
+    let env = Environment::new();
+    let t = env
+        .template_from_str("{% with a=1, b=a.x %}{{ a }}/{{ b }}{% endwith %}")
+        .unwrap();
+    assert_eq!(
+        t.undeclared_variables(false),
+        ["a"].into_iter().map(|x| x.to_string()).collect()
+    );
+    assert_eq!(
+        t.undeclared_variables(true),
+        ["a.x"].into_iter().map(|x| x.to_string()).collect()
+    );
+}
+
+#[test]
 fn test_block_fragments() {
     let mut env = Environment::new();
     env.add_template(

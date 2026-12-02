@@ -240,10 +240,12 @@ fn track_walk<'a>(node: &ast::Stmt<'a>, state: &mut AssignmentTracker<'a>) {
             state.pop();
         }
         ast::Stmt::WithBlock(stmt) => {
-            state.push();
-            for (target, expr) in &stmt.assignments {
-                track_assign(target, state);
+            for (_, expr) in &stmt.assignments {
                 tracker_visit_expr(expr, state);
+            }
+            state.push();
+            for (target, _) in &stmt.assignments {
+                track_assign(target, state);
             }
             stmt.body.iter().for_each(|x| track_walk(x, state));
             state.pop();
