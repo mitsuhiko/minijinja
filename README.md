@@ -162,7 +162,7 @@ These are related template engines for Rust:
 * [Liquid](https://crates.io/crates/liquid): an implementation of Liquid templates for Rust.
   Liquid was inspired by Django from which Jinja took its inspiration.
 * [TinyTemplate](https://crates.io/crates/tinytemplate): minimal footprint template engine
-  with syntax that takes lose inspiration from Jinja and handlebars.
+  with syntax that takes loose inspiration from Jinja and handlebars.
 
 ## Sponsor
 
