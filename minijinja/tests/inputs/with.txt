@@ -45,3 +45,8 @@
 {% with (a, b) = (1, 2), a=3 %}
   {{ a }}|{{ b }}
 {% endwith %}
+
+{% macro m() %}{% with foo=1, b=foo %}{{ foo }}|{{ b }}{% endwith %}{% endmacro %}
+{{- m() }}
+
+{% with foo=1, b=foo %}{% macro m2() %}{{ foo }}|{{ b }}{% endmacro %}{{ m2() }}{% endwith %}

@@ -795,37 +795,11 @@ fn test_undeclared_variables_macro_bug() {
 }
 
 #[test]
-fn test_with_outer_scope_evaluation() {
-    let mut env = Environment::new();
-    let tmpl = "{% with a=1, b=a %}{{ a }}/{{ b }}{% endwith %}";
-    assert_eq!(
-        env.render_str(tmpl, context!(a => "outer")).unwrap(),
-        "1/outer"
-    );
-
-    assert_eq!(
-        env.render_str("{% with a=1, a=2 %}{{ a }}{% endwith %}", ())
-            .unwrap(),
-        "2"
-    );
-    assert_eq!(
-        env.render_str(
-            "{% with (a, b) = (1, 2), a=3 %}{{ a }}/{{ b }}{% endwith %}",
-            ()
-        )
-        .unwrap(),
-        "3/2"
-    );
-
-    let macro_tmpl = "{% set a = 'outer' %}{% macro m() %}{% with a=1, b=a %}{{ a }}/{{ b }}{% endwith %}{% endmacro %}{{ m() }}";
-    assert_eq!(env.render_str(macro_tmpl, ()).unwrap(), "1/outer");
-
-    env.add_template(
-        "with_undeclared",
-        "{% with a=1, b=a.x %}{{ a }}/{{ b }}{% endwith %}",
-    )
-    .unwrap();
-    let t = env.get_template("with_undeclared").unwrap();
+fn test_with_undeclared_variables() {
+    let env = Environment::new();
+    let t = env
+        .template_from_str("{% with a=1, b=a.x %}{{ a }}/{{ b }}{% endwith %}")
+        .unwrap();
     assert_eq!(
         t.undeclared_variables(false),
         ["a"].into_iter().map(|x| x.to_string()).collect()
