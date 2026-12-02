@@ -550,6 +550,12 @@ fn test_loop_changed() {
     assert_eq!(rv, "12345");
 }
 
+#[test]
+fn test_loop_cycle_without_arguments() {
+    let rv = minijinja::render!("{% for i in [1, 2] %}[{{ loop.cycle() }}]{% endfor %}");
+    assert_eq!(rv, "[][]");
+}
+
 // ideally this would work, but unfortunately the way serde flatten works makes it
 // impossible for us to support with the internal optimizations in the value model.
 // see https://github.com/mitsuhiko/minijinja/issues/222
