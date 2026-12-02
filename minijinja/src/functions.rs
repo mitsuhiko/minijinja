@@ -546,13 +546,33 @@ mod builtins {
     /// ```
     ///
     /// The main purpose of this is to allow carrying a value from within a loop body
-    /// to an outer scope. Initial values can be provided as a dict, as keyword arguments,
-    /// or both (same behavior as [`dict`]).
+    /// to an outer scope. Initial values can be provided as a dict or as keyword
+    /// arguments.
+    ///
+    /// The `namespace` function registered in the environment also accepts both
+    /// together (`namespace({"a": 1}, b=2)`), in which case the keyword arguments
+    /// override the values of the dict like in Jinja2.  This Rust function takes
+    /// either one.
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
     pub fn namespace(defaults: Option<crate::value::ValueOrKwargs>) -> Result<Value, Error> {
+        namespace_impl(defaults.map(|x| x.into_value()), None)
+    }
+
+    /// The `namespace` function as registered, which accepts a dict and keyword
+    /// arguments together.
+    pub(crate) fn namespace_with_kwargs(
+        defaults: Option<Value>,
+        update_with: crate::value::Kwargs,
+    ) -> Result<Value, Error> {
+        namespace_impl(defaults, Some(&update_with))
+    }
+
+    fn namespace_impl(
+        defaults: Option<Value>,
+        update_with: Option<&crate::value::Kwargs>,
+    ) -> Result<Value, Error> {
         let ns = crate::value::namespace_object::Namespace::default();
         if let Some(defaults) = defaults {
-            let defaults = defaults.into_value();
             if let Some(pairs) = defaults
                 .as_object()
                 .filter(|x| matches!(x.repr(), ObjectRepr::Map))
@@ -572,6 +592,14 @@ mod builtins {
                         defaults.kind()
                     ),
                 ));
+            }
+        }
+        // keyword arguments are applied after the dict, so they win (like in Jinja2)
+        if let Some(update_with) = update_with {
+            for (key, value) in update_with.values.iter() {
+                if let Some(key) = key.as_str() {
+                    ns.set_value(key, value.clone());
+                }
             }
         }
         Ok(Value::from_object(ns))

@@ -17,3 +17,6 @@
 ---
 {% set ns = namespace({"found": true}) %}
 {{- ns }}
+---
+{% set ns = namespace({"a": 1, "b": 2}, b=3, c=4) %}
+{{- ns.a }}-{{ ns.b }}-{{ ns.c }}

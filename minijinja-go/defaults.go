@@ -320,6 +320,10 @@ func fnNamespace(_ *State, args []value.Value, kwargs map[string]value.Value) (v
 		data: make(map[string]value.Value),
 	}
 
+	if len(args) > 1 {
+		return value.Undefined(), NewError(ErrTooManyArguments, "too many arguments")
+	}
+
 	// If first argument is a map, copy from it
 	if len(args) > 0 {
 		if m, ok := args[0].AsMap(); ok {
@@ -327,7 +331,8 @@ func fnNamespace(_ *State, args []value.Value, kwargs map[string]value.Value) (v
 				ns.data[k] = v
 			}
 		} else if !args[0].IsUndefined() && !args[0].IsNone() {
-			return value.Undefined(), NewError(ErrInvalidOperation, "namespace expects a mapping")
+			return value.Undefined(), NewError(ErrInvalidOperation,
+				fmt.Sprintf("expected object or keyword arguments, got %s", args[0].Kind()))
 		}
 	}
 

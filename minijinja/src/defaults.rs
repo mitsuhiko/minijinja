@@ -284,7 +284,7 @@ fn build_globals() -> BTreeMap<Cow<'static, str>, Value> {
         );
         rv.insert(
             "namespace".into(),
-            BoxedFunction::new(functions::namespace).to_value(),
+            BoxedFunction::new(functions::namespace_with_kwargs).to_value(),
         );
     }
 

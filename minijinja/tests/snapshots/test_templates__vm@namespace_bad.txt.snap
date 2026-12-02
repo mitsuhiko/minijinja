@@ -19,7 +19,6 @@ invalid operation: expected object or keyword arguments, got number (in namespac
      i    ^^^^^^^^^^^^^ invalid operation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Referenced variables: {
-    namespace: minijinja::functions::builtins::namespace,
+    namespace: minijinja::functions::builtins::namespace_with_kwargs,
 }
 -------------------------------------------------------------------------------
-
