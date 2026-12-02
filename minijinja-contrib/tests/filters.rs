@@ -1,4 +1,4 @@
-use minijinja::{context, AutoEscape, Environment, Value};
+use minijinja::{context, AutoEscape, Environment, ErrorKind, Value};
 use minijinja_contrib::filters::{pluralize, striptags};
 use similar_asserts::assert_eq;
 
@@ -131,6 +131,28 @@ fn test_filesizeformat() {
     insta::assert_snapshot!(render!(in env, r"{{ (1024 * 1024 * 1024 * 1024 * 1024)|filesizeformat }}"), @"1.1 PB");
     insta::assert_snapshot!(render!(in env, r"{{ (1024 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024)|filesizeformat }}"), @"1.2 YB");
     insta::assert_snapshot!(render!(in env, r"{{ (1024 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024)|filesizeformat }}"), @"1267650.6 YB");
+}
+
+#[test]
+fn test_filesizeformat_binary_keyword() {
+    use minijinja::render;
+
+    let mut env = Environment::new();
+    minijinja_contrib::add_to_environment(&mut env);
+
+    insta::assert_snapshot!(render!(in env, r"{{ 1024|filesizeformat(binary=true) }}"), @"1.0 KiB");
+    insta::assert_snapshot!(render!(in env, r"{{ 1024|filesizeformat(binary=false) }}"), @"1.0 kB");
+    insta::assert_snapshot!(render!(in env, r"{{ 1024|filesizeformat(binary=none) }}"), @"1.0 kB");
+    insta::assert_snapshot!(render!(in env, r"{{ 1024|filesizeformat(true) }}"), @"1.0 KiB");
+    insta::assert_snapshot!(render!(in env, r"{{ 1024|filesizeformat }}"), @"1.0 kB");
+
+    for template in [
+        "{{ 1024|filesizeformat(foo=true) }}",
+        "{{ 1024|filesizeformat(true, binary=true) }}",
+    ] {
+        let err = env.render_str(template, ()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::TooManyArguments);
+    }
 }
 
 #[test]
