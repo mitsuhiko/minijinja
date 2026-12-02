@@ -199,6 +199,10 @@ fn test_format_string() {
         eval_expr("'{0:<7s},{0:=>7}'.format('Hello')").as_str(),
         Some("Hello  ,==Hello")
     );
+    assert_eq!(
+        eval_expr("'[{:>5}|{:^6}|{:<4}]'.format('äö', '日本', 'é')").as_str(),
+        Some("[   äö|  日本  |é   ]")
+    );
 }
 
 #[test]

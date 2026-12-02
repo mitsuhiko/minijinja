@@ -847,7 +847,7 @@ impl FormatSpec {
     }
 
     fn apply_padding(&self, text: String, default_align: Align) -> String {
-        let curr_width = text.len();
+        let curr_width = text.chars().count();
         self.apply_padding_with_width(text, default_align, curr_width)
     }
 }
