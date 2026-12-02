@@ -20,7 +20,7 @@ All notable changes to MiniJinja are documented here.
 * Fixed a negative width panicking in the `indent` and `tojson` filters in Go.  Like in Rust, `indent(-1)` and `tojson(indent=-1)` now fail with "cannot convert number to usize", widths that are not integers such as `2.5` or `"x"` fail instead of being ignored, and `indent(true)` indents by one space.
 * Fixed macro argument defaults not seeing the arguments before them in Rust, such as `a` in `{% macro m(a, b=a) %}`.  Like in Jinja2, the defaults are now evaluated in order once all arguments are assigned, in Rust and Go, so a default referring to a later argument, as in `{% macro m(b=a, a=3) %}`, sees the passed value or undefined rather than that argument's default or an outer variable.
 * Fixed `loop.length`, `loop.revindex`, `loop.revindex0` and `loop.last` when looping over a string in Rust.  The length was treated as unknown, so `loop.last` was always false and the others were undefined.
-* Fixed `namespace()` failing with "too many arguments" in Rust when it is given both a dict and keyword arguments, such as `namespace({"a": 1}, b=2)`.  Like in Jinja2 and Go, the keyword arguments are now added to the values of the dict and override them.
+* Fixed `namespace()` failing with "too many arguments" in Rust when it is given both a dict and keyword arguments, such as `namespace({"a": 1}, b=2)`.  Like in Jinja2 and Go, the keyword arguments are now added to the values of the dict and override them.  In Go, `namespace()` now fails with "too many arguments" when given more than one positional argument instead of ignoring the extra ones, and a value that is not a dict fails with the same "expected object or keyword arguments" error as in Rust.
 
 ## 3.1.0
 
