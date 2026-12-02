@@ -20,6 +20,47 @@ cycler: {{ c }}"), @r###"
 }
 
 #[test]
+fn test_cycler_arguments() {
+    let mut env = Environment::new();
+    minijinja_contrib::add_to_environment(&mut env);
+
+    // the outputs of Jinja2 3.1.6
+    assert_snapshot!(
+        render!(in env, r#"{% set c = cycler("odd", "even") %}{{ c.next() }} {{ c.next() }} {{ c.next() }}"#),
+        @"odd even odd"
+    );
+    assert_snapshot!(
+        render!(in env, r"{% set c = cycler(1, 2, 3) %}{{ c.current }}{{ c.next() }}{{ c.current }}{{ c.next() }}{{ c.current }}"),
+        @"11223"
+    );
+    assert_snapshot!(
+        render!(in env, r#"{% set c = cycler("a", "b") %}{{ c.next() }}{% do c.reset() %}{{ c.next() }}{{ c.current }}"#),
+        @"aab"
+    );
+    assert_snapshot!(
+        render!(in env, r#"{% set c = cycler("ab") %}{{ c.next() }}{{ c.next() }}"#),
+        @"abab"
+    );
+    let err = env.render_str("{{ cycler() }}", ()).unwrap_err();
+    assert_eq!(err.kind(), minijinja::ErrorKind::InvalidOperation);
+    let err = env
+        .render_str("{{ cycler(1, 2).reset(1) }}", ())
+        .unwrap_err();
+    assert_eq!(err.kind(), minijinja::ErrorKind::TooManyArguments);
+
+    // unlike in Jinja2, a single list or iterable is taken as the values, as
+    // the public function only accepts that form.
+    assert_snapshot!(
+        render!(in env, r"{% set c = cycler([1, 2]) %}{{ c.next() }}{{ c.next() }}{{ c.next() }}"),
+        @"121"
+    );
+    assert_snapshot!(
+        render!(in env, r"{% set c = cycler(range(2)) %}{{ c.next() }}{{ c.next() }}{{ c.next() }}"),
+        @"010"
+    );
+}
+
+#[test]
 fn test_joiner() {
     let mut env = Environment::new();
     env.add_function("joiner", joiner);

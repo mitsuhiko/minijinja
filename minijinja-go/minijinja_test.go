@@ -2312,6 +2312,45 @@ func TestCallableObject(t *testing.T) {
 	}
 }
 
+func TestCyclerLikeJinja2(t *testing.T) {
+	env := NewEnvironment()
+	// the outputs of Jinja2 3.1.6, and of Rust
+	for _, tc := range []struct{ tmpl, want string }{
+		{`{% set c = cycler(1, 2, 3) %}{{ c.current }}{{ c.next() }}{{ c.current }}{{ c.next() }}{{ c.current }}`, "11223"},
+		{`{% set c = cycler("a", "b") %}{{ c.next() }}{% do c.reset() %}{{ c.next() }}{{ c.current }}`, "aab"},
+		{`{% set c = cycler("odd", "even") %}{{ c.next() }} {{ c.next() }} {{ c.next() }}`, "odd even odd"},
+		{`{% set c = cycler("ab") %}{{ c.next() }}{{ c.next() }}`, "abab"},
+		// unlike in Jinja2, a single list or iterable is taken as the values
+		{`{% set c = cycler([1, 2]) %}{{ c.next() }}{{ c.next() }}{{ c.next() }}`, "121"},
+		{`{% set c = cycler(range(2)) %}{{ c.next() }}{{ c.next() }}{{ c.next() }}`, "010"},
+	} {
+		tmpl, err := env.TemplateFromString(tc.tmpl)
+		if err != nil {
+			t.Fatalf("parse error: %v", err)
+		}
+		result, err := tmpl.Render(nil)
+		if err != nil {
+			t.Fatalf("render error for %q: %v", tc.tmpl, err)
+		}
+		if result != tc.want {
+			t.Errorf("%q: expected %q, got %q", tc.tmpl, tc.want, result)
+		}
+	}
+	for _, tc := range []struct{ tmpl, want string }{
+		{`{{ cycler() }}`, "at least one value required"},
+		{`{{ cycler(1, 2).next(1) }}`, "too many arguments"},
+		{`{{ cycler(1, 2).reset(1) }}`, "too many arguments"},
+	} {
+		tmpl, err := env.TemplateFromString(tc.tmpl)
+		if err != nil {
+			t.Fatalf("parse error: %v", err)
+		}
+		if _, err := tmpl.Render(nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: expected error %q, got %v", tc.tmpl, tc.want, err)
+		}
+	}
+}
+
 func TestJoinerCallable(t *testing.T) {
 	env := NewEnvironment()
 

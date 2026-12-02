@@ -231,7 +231,18 @@ func fnDict(state *State, args []value.Value, kwargs map[string]value.Value) (va
 	return value.FromValueMap(result), nil
 }
 
-func fnCycler(_ *State, args []value.Value, _ map[string]value.Value) (value.Value, error) {
+func fnCycler(state *State, args []value.Value, _ map[string]value.Value) (value.Value, error) {
+	// Like in Rust, a single list or iterable is taken as the values.
+	if len(args) == 1 && (args[0].Kind() == value.KindSeq || args[0].Kind() == value.KindIterable) {
+		items, err := state.iterItems(args[0])
+		if err != nil {
+			return value.Undefined(), err
+		}
+		args = items
+	}
+	if len(args) == 0 {
+		return value.Undefined(), NewError(ErrInvalidOperation, "at least one value required")
+	}
 	return value.FromObject(&cyclerObject{
 		items: args,
 		index: 0,
@@ -249,14 +260,8 @@ func (c *cyclerObject) GetAttr(name string) value.Value {
 	case "next":
 		return value.FromCallable(&cyclerNextCallable{cycler: c})
 	case "current":
-		if len(c.items) == 0 {
-			return value.Undefined()
-		}
-		idx := c.index
-		if idx == 0 {
-			idx = len(c.items)
-		}
-		return c.items[idx-1]
+		// Like in Jinja2, the value that next() returns next.
+		return c.items[c.index]
 	case "reset":
 		return value.FromCallable(&cyclerResetCallable{cycler: c})
 	}
@@ -267,10 +272,9 @@ type cyclerNextCallable struct {
 	cycler *cyclerObject
 }
 
-func (c *cyclerNextCallable) Call(state value.State, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
-	_ = state
-	if len(c.cycler.items) == 0 {
-		return value.Undefined(), nil
+func (c *cyclerNextCallable) Call(_ value.State, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
+	if len(args) > 0 || len(kwargs) > 0 {
+		return value.Undefined(), NewError(ErrTooManyArguments, "too many arguments")
 	}
 	result := c.cycler.items[c.cycler.index]
 	c.cycler.index = (c.cycler.index + 1) % len(c.cycler.items)
@@ -281,10 +285,12 @@ type cyclerResetCallable struct {
 	cycler *cyclerObject
 }
 
-func (c *cyclerResetCallable) Call(state value.State, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
-	_ = state
+func (c *cyclerResetCallable) Call(_ value.State, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
+	if len(args) > 0 || len(kwargs) > 0 {
+		return value.Undefined(), NewError(ErrTooManyArguments, "too many arguments")
+	}
 	c.cycler.index = 0
-	return value.Undefined(), nil
+	return value.None(), nil
 }
 
 func fnJoiner(_ *State, args []value.Value, _ map[string]value.Value) (value.Value, error) {
