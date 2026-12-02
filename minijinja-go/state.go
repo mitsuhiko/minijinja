@@ -1053,7 +1053,7 @@ type loopCycleCallable struct {
 func (c *loopCycleCallable) Call(state value.State, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
 	_ = state
 	if len(args) == 0 {
-		return value.Undefined(), nil
+		return value.Undefined(), NewError(ErrInvalidOperation, "no items for cycling given")
 	}
 	idx := c.loop.index % len(args)
 	return args[idx], nil
