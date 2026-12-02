@@ -1061,7 +1061,8 @@ mod builtins {
     /// Converts a value into an integer.
     ///
     /// Strings are parsed in the given `base` (10 by default).  For bases 2, 8
-    /// and 16 the string may carry a `0b`, `0o` or `0x` prefix.  If the value
+    /// and 16 the string may carry a `0b`, `0o` or `0x` prefix.  Like in Python,
+    /// a base of 0 picks the base from that prefix, or 10 without one.  If the value
     /// cannot be converted and a `default` is given, the default is returned
     /// instead of an error.  `none` converts to the default or 0.
     ///
@@ -1119,22 +1120,25 @@ mod builtins {
     /// Parses an integer like Python's `int(s, base)` does, except that
     /// underscores and surrounding whitespace are not accepted.
     fn parse_int(s: &str, base: u32) -> Option<i128> {
-        let prefix = match base {
-            2 => "0b",
-            8 => "0o",
-            16 => "0x",
-            3..=36 => "",
-            _ => return None,
-        };
         let (negative, digits) = match s.strip_prefix('-') {
             Some(rest) => (true, rest),
             None => (false, s.strip_prefix('+').unwrap_or(s)),
         };
-        let digits = match digits.get(..prefix.len()) {
-            Some(p) if !prefix.is_empty() && p.eq_ignore_ascii_case(prefix) => {
-                &digits[prefix.len()..]
-            }
-            _ => digits,
+        let prefix_base = match digits.get(..2) {
+            Some(p) if p.eq_ignore_ascii_case("0b") => 2,
+            Some(p) if p.eq_ignore_ascii_case("0o") => 8,
+            Some(p) if p.eq_ignore_ascii_case("0x") => 16,
+            _ => 0,
+        };
+        let (base, digits) = match base {
+            // base 0 picks the base from the prefix
+            0 if prefix_base != 0 => (prefix_base, &digits[2..]),
+            // without a prefix, only zero may start with a 0
+            0 if digits.starts_with('0') && digits.bytes().any(|b| b != b'0') => return None,
+            0 => (10, digits),
+            2 | 8 | 16 if base == prefix_base => (base, &digits[2..]),
+            2..=36 => (base, digits),
+            _ => return None,
         };
         if digits.starts_with(['+', '-']) {
             return None;

@@ -3021,7 +3021,8 @@ func FilterAbs(_ State, val value.Value, _ []value.Value, _ map[string]value.Val
 // FilterInt converts a value to an integer.
 //
 // String values are parsed as integers in the given base (10 by default).
-// For bases 2, 8 and 16 the string may carry a 0b, 0o or 0x prefix. Float
+// For bases 2, 8 and 16 the string may carry a 0b, 0o or 0x prefix. Like in
+// Python, a base of 0 picks the base from that prefix, or 10 without one. Float
 // values are truncated. Boolean true becomes 1, false becomes 0. If
 // conversion fails and a default is given, the default is returned, otherwise
 // an error. None converts to the default or 0.
@@ -3101,17 +3102,6 @@ func FilterInt(state State, val value.Value, args []value.Value, kwargs map[stri
 // that underscores and surrounding whitespace are not accepted.  Like in Rust,
 // the result has to fit into an i128.
 func parseIntWithBase(s string, base int64) (*big.Int, bool) {
-	prefix := ""
-	switch {
-	case base == 2:
-		prefix = "0b"
-	case base == 8:
-		prefix = "0o"
-	case base == 16:
-		prefix = "0x"
-	case base < 2 || base > 36:
-		return nil, false
-	}
 	sign := ""
 	digits := s
 	if rest, ok := strings.CutPrefix(digits, "-"); ok {
@@ -3119,8 +3109,31 @@ func parseIntWithBase(s string, base int64) (*big.Int, bool) {
 	} else {
 		digits = strings.TrimPrefix(digits, "+")
 	}
-	if prefix != "" && len(digits) >= len(prefix) && strings.EqualFold(digits[:len(prefix)], prefix) {
-		digits = digits[len(prefix):]
+	prefixBase := int64(0)
+	if len(digits) >= 2 {
+		switch strings.ToLower(digits[:2]) {
+		case "0b":
+			prefixBase = 2
+		case "0o":
+			prefixBase = 8
+		case "0x":
+			prefixBase = 16
+		}
+	}
+	switch {
+	case base == 0 && prefixBase != 0:
+		// base 0 picks the base from the prefix
+		base, digits = prefixBase, digits[2:]
+	case base == 0:
+		// without a prefix, only zero may start with a 0
+		if strings.HasPrefix(digits, "0") && strings.Trim(digits, "0") != "" {
+			return nil, false
+		}
+		base = 10
+	case base == prefixBase:
+		digits = digits[2:]
+	case base < 2 || base > 36:
+		return nil, false
 	}
 	// SetString accepts underscores only with base 0, but it would take a
 	// second sign
