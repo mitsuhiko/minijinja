@@ -57,6 +57,17 @@ pub(crate) fn as_f64(value: &Value, lossy: bool) -> Option<f64> {
     })
 }
 
+fn as_i128(value: &Value) -> Option<i128> {
+    Some(match value.0 {
+        ValueRepr::Bool(x) => x as i128,
+        ValueRepr::U64(x) => x as i128,
+        ValueRepr::I64(x) => x as i128,
+        ValueRepr::U128(x) => some!(i128::try_from(x.0).ok()),
+        ValueRepr::I128(x) => x.0,
+        _ => return None,
+    })
+}
+
 /// Coerces two values to a common type.
 ///
 /// Integers are coerced to `i128`.  Integers above `i128::MAX` do not fit,
@@ -85,10 +96,7 @@ pub fn coerce<'x>(a: &'x Value, b: &'x Value, lossy: bool) -> Option<CoerceResul
         (_, ValueRepr::F64(b)) => Some(CoerceResult::F64(some!(as_f64(a, lossy)), *b)),
 
         // everything else goes up to i128
-        _ => Some(CoerceResult::I128(
-            some!(i128::try_from(a.clone()).ok()),
-            some!(i128::try_from(b.clone()).ok()),
-        )),
+        _ => Some(CoerceResult::I128(some!(as_i128(a)), some!(as_i128(b)))),
     }
 }
 
