@@ -109,7 +109,13 @@ pub fn random(state: &mut minijinja::State, seq: &Value) -> Result<Value, Error>
 ///
 /// For example. 13 kB, 4.1 MB, 102 Bytes, etc.  Per default decimal prefixes are
 /// used (Mega, Giga, etc.),  if the second parameter is set to true
-/// the binary prefixes are used (Mebi, Gibi).
+/// the binary prefixes are used (Mebi, Gibi).  When registered through
+/// [`add_to_environment`](crate::add_to_environment) the parameter can also
+/// be passed as the `binary` keyword argument, like in Jinja2.
+///
+/// ```jinja
+/// {{ 1024|filesizeformat(binary=true) }}
+/// ```
 pub fn filesizeformat(value: f64, binary: Option<bool>) -> String {
     const BIN_PREFIXES: &[&str] = &["KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"];
     const SI_PREFIXES: &[&str] = &["kB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"];
