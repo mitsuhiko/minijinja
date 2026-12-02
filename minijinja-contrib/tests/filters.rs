@@ -173,6 +173,8 @@ fn test_wordwrap_leading_whitespace() {
         ("  a", 1, "a"),
         ("  leading", 9, "  leading"),
         ("  hello world foo", 8, "  hello\nworld\nfoo"),
+        ("  ab-cdefgh", 8, "  ab-\ncdefgh"),
+        ("  abcdef-ghijkl", 10, "  abcdef-\nghijkl"),
     ] {
         let rendered = env
             .render_str("{{ text|wordwrap(width=width) }}", context! { text, width })
