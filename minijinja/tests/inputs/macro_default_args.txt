@@ -2,14 +2,22 @@
 ---
 {%- macro same(a, b=a) %}{{ a }}|{{ b }}{% endmacro -%}
 {%- macro chained(a, b=a + 1, c=b + 1) %}{{ a }}|{{ b }}|{{ c }}{% endmacro -%}
+{%- macro all_defaults(a=1, b=a * 2, c=a + b) %}{{ a }}|{{ b }}|{{ c }}{% endmacro -%}
+{%- macro later(b=a, a=3) %}{{ a }}|{{ b }}{% endmacro -%}
 {%- macro with_caller(a, b=a) %}{{ b }}|{{ caller(b) }}{% endmacro -%}
 {%- set a = "outer" -%}
 {{ same(1) }}
 {{ same(1, 2) }}
 {{ same(a=1) }}
 {{ same(b=2, a=1) }}
+{{ same() }}
 {{ chained(1) }}
 {{ chained(1, c=5) }}
 {{ chained(1, b=5) }}
+{{ all_defaults() }}
+{{ all_defaults(2) }}
+{{ all_defaults(b=10) }}
+{{ later() }}
+{{ later(a=5) }}
 {% call(x) with_caller(1) %}<{{ x }}>{% endcall %}
 {% call(x, y=x) with_caller(1) %}<{{ x }}{{ y }}>{% endcall %}

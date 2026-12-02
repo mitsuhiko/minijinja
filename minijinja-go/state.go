@@ -858,7 +858,8 @@ func (s *State) callMacroWithValues(macro *parser.Macro, args []value.Value, kwa
 		delete(remainingKwargs, "caller")
 	}
 
-	// Bind arguments
+	// Bind the passed arguments
+	missing := make([]bool, len(macro.Args))
 	for i, arg := range macro.Args {
 		if varArg, ok := arg.(*parser.Var); ok {
 			// Check if provided as kwarg
@@ -873,26 +874,29 @@ func (s *State) callMacroWithValues(macro *parser.Macro, args []value.Value, kwa
 			// Check if provided as positional arg
 			if i < len(args) {
 				s.Set(varArg.ID, args[i])
-			} else if i-len(macro.Args)+len(macro.Defaults) >= 0 {
-				// Use default value
-				defaultIdx := i - len(macro.Args) + len(macro.Defaults)
-				if defaultIdx >= 0 && defaultIdx < len(macro.Defaults) {
-					val, err := s.evalExpr(macro.Defaults[defaultIdx])
-					if err != nil {
-						return value.Undefined(), err
-					}
-					s.Set(varArg.ID, val)
-				} else {
-					s.Set(varArg.ID, value.Undefined())
-				}
 			} else {
 				s.Set(varArg.ID, value.Undefined())
+				missing[i] = true
 			}
 		}
 	}
 
 	if len(remainingKwargs) > 0 {
 		return value.Undefined(), NewError(ErrTooManyArguments, "too many keyword arguments")
+	}
+
+	// Like in Jinja2, the defaults are evaluated in order once all passed
+	// arguments are bound, so they can refer to the arguments before them.
+	firstDefault := len(macro.Args) - len(macro.Defaults)
+	for i := firstDefault; i < len(macro.Args); i++ {
+		if !missing[i] {
+			continue
+		}
+		val, err := s.evalExpr(macro.Defaults[i-firstDefault])
+		if err != nil {
+			return value.Undefined(), err
+		}
+		s.Set(macro.Args[i].(*parser.Var).ID, val)
 	}
 
 	// Capture output
