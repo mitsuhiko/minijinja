@@ -34,9 +34,14 @@ pub fn now() -> Value {
 /// ```
 ///
 /// `next()` returns the next value, `current` is the value that `next()`
-/// returns next, and `reset()` goes back to the first value.  A single list
-/// is also accepted for the values, as in `cycler(["odd", "even"])`.
-pub fn cycler(items: Rest<Value>) -> Result<Value, Error> {
+/// returns next, and `reset()` goes back to the first value.
+///
+/// This Rust function takes the values as a single list, as in
+/// `cycler(["odd", "even"])`.  When registered through
+/// [`add_to_environment`](crate::add_to_environment) the values can also be
+/// passed as arguments like in Jinja2, and a single list or iterable is still
+/// taken as the values.
+pub fn cycler(items: Vec<Value>) -> Result<Value, Error> {
     #[derive(Debug)]
     pub struct Cycler {
         items: Vec<Value>,
@@ -79,13 +84,6 @@ pub fn cycler(items: Rest<Value>) -> Result<Value, Error> {
         }
     }
 
-    // Like in Jinja2 the values are passed as arguments.  A single list is
-    // taken as the values too, as earlier versions only accepted that form.
-    let items = match items.as_slice() {
-        [single] if single.kind() == ValueKind::Seq => single.try_iter()?.collect(),
-        _ => items.0,
-    };
-
     if items.is_empty() {
         Err(Error::new(
             ErrorKind::InvalidOperation,
@@ -96,6 +94,19 @@ pub fn cycler(items: Rest<Value>) -> Result<Value, Error> {
             items,
             pos: AtomicUsize::new(0),
         }))
+    }
+}
+
+/// The `cycler` function as registered, which takes the values as arguments.
+pub(crate) fn cycler_with_args(items: Rest<Value>) -> Result<Value, Error> {
+    // Like in Jinja2 the values are passed as arguments.  A single list or
+    // iterable is taken as the values too, as the public function only
+    // accepts that form.
+    match items.as_slice() {
+        [single] if matches!(single.kind(), ValueKind::Seq | ValueKind::Iterable) => {
+            cycler(single.try_iter()?.collect())
+        }
+        _ => cycler(items.0),
     }
 }
 

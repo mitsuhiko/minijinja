@@ -64,6 +64,6 @@ pub fn add_to_environment(env: &mut Environment) {
         env.add_function("lipsum", globals::lipsum);
         env.add_function("randrange", globals::randrange);
     }
-    env.add_function("cycler", globals::cycler);
+    env.add_function("cycler", globals::cycler_with_args);
     env.add_function("joiner", globals::joiner);
 }
