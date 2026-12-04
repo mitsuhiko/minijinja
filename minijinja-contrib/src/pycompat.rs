@@ -61,6 +61,40 @@ pub fn unknown_method_callback(
     }
 }
 
+/// Python's `str.find` (or `str.rfind` with `reverse`): the character index of the
+/// first (or last) occurrence of `sub` in `s[start:end]`, or -1.
+fn python_find(s: &str, sub: &str, start: Option<i64>, end: Option<i64>, reverse: bool) -> i64 {
+    let len = s.chars().count() as i64;
+    // CPython's ADJUST_INDICES: negative indices count from the end and are clamped
+    // to 0, `end` is capped at the length, and `start` past the end finds nothing,
+    // not even `''`.
+    let adjust = |index: i64| {
+        if index < 0 {
+            (index + len).max(0)
+        } else {
+            index
+        }
+    };
+    let start = start.map_or(0, adjust);
+    let end = end.map_or(len, adjust).min(len);
+    if end - start < sub.chars().count() as i64 {
+        return -1;
+    }
+    let byte_offset = |index: i64| {
+        s.char_indices()
+            .nth(index as usize)
+            .map_or(s.len(), |(offset, _)| offset)
+    };
+    let (byte_start, byte_end) = (byte_offset(start), byte_offset(end));
+    let window = &s[byte_start..byte_end];
+    let found = if reverse {
+        window.rfind(sub)
+    } else {
+        window.find(sub)
+    };
+    found.map_or(-1, |offset| start + window[..offset].chars().count() as i64)
+}
+
 /// Charges fuel for creating `n` bytes.
 ///
 /// The engine charges one fuel per 64 bytes of a result once it was created.
@@ -233,21 +267,17 @@ fn string_methods(
             let (what,): (&str,) = from_args(args)?;
             Ok(Value::from(s.matches(what).count()))
         }
-        "find" => {
-            let (what,): (&str,) = from_args(args)?;
-            Ok(Value::from(match s.find(what) {
-                Some(x) => s[..x].chars().count() as i64,
-                None => -1,
-            }))
+        "find" | "rfind" => {
+            let (what, start, end): (&str, Option<i64>, Option<i64>) = from_args(args)?;
+            Ok(Value::from(python_find(
+                s,
+                what,
+                start,
+                end,
+                method == "rfind",
+            )))
         }
         "format" => format(FormatStyle::StrFormat, s, args).map(Value::from),
-        "rfind" => {
-            let (what,): (&str,) = from_args(args)?;
-            Ok(Value::from(match s.rfind(what) {
-                Some(x) => s[..x].chars().count() as i64,
-                None => -1,
-            }))
-        }
         "startswith" => {
             let (prefix,): (&Value,) = from_args(args)?;
             if let Some(prefix) = prefix.as_str() {
