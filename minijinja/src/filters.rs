@@ -1064,9 +1064,11 @@ mod builtins {
     ///
     /// Strings are parsed in the given `base` (10 by default).  For bases 2, 8
     /// and 16 the string may carry a `0b`, `0o` or `0x` prefix.  Like in Python,
-    /// a base of 0 picks the base from that prefix, or 10 without one.  If the value
-    /// cannot be converted and a `default` is given, the default is returned
-    /// instead of an error.  `none` converts to the default or 0.
+    /// a base of 0 picks the base from that prefix, or 10 without one.  As in
+    /// Python, surrounding whitespace and underscores between digits, such as
+    /// in `"1_000"`, are accepted.  If the value cannot be converted and a
+    /// `default` is given, the default is returned instead of an error.  `none`
+    /// converts to the default or 0.
     ///
     /// ```jinja
     /// {{ "42"|int == 42 }} -> true
@@ -1106,9 +1108,7 @@ mod builtins {
                 if let Some(i) = parse_int(s, base) {
                     return Ok(Value::from(i));
                 }
-                s.parse::<f64>()
-                    .map(|f| Value::from(f as i128))
-                    .map_err(|err| Error::new(ErrorKind::InvalidOperation, err.to_string()))
+                parse_float(s).map(|f| Value::from(f as i128))
             }
             ValueRepr::Bytes(_) | ValueRepr::Object(_) => Err(Error::new(
                 ErrorKind::InvalidOperation,
@@ -1119,14 +1119,14 @@ mod builtins {
         rv.or_else(|err| default.ok_or(err))
     }
 
-    /// Parses an integer like Python's `int(s, base)` does, except that
-    /// underscores and surrounding whitespace are not accepted.
+    /// Parses an integer like Python's `int(s, base)` does.
     fn parse_int(s: &str, base: u32) -> Option<i128> {
-        let (negative, digits) = match s.strip_prefix('-') {
+        let s = s.trim();
+        let (negative, unsigned) = match s.strip_prefix('-') {
             Some(rest) => (true, rest),
             None => (false, s.strip_prefix('+').unwrap_or(s)),
         };
-        let prefix_base = match digits.get(..2) {
+        let prefix_base = match unsigned.get(..2) {
             Some(p) if p.eq_ignore_ascii_case("0b") => 2,
             Some(p) if p.eq_ignore_ascii_case("0o") => 8,
             Some(p) if p.eq_ignore_ascii_case("0x") => 16,
@@ -1134,19 +1134,62 @@ mod builtins {
         };
         let (base, digits) = match base {
             // base 0 picks the base from the prefix
-            0 if prefix_base != 0 => (prefix_base, &digits[2..]),
+            0 if prefix_base != 0 => (prefix_base, &unsigned[2..]),
             // without a prefix, only zero may start with a 0
-            0 if digits.starts_with('0') && digits.bytes().any(|b| b != b'0') => return None,
-            0 => (10, digits),
-            2 | 8 | 16 if base == prefix_base => (base, &digits[2..]),
-            2..=36 => (base, digits),
+            0 if unsigned.starts_with('0') && unsigned.bytes().any(|b| b != b'0' && b != b'_') => {
+                return None
+            }
+            0 => (10, unsigned),
+            2 | 8 | 16 if base == prefix_base => (base, &unsigned[2..]),
+            2..=36 => (base, unsigned),
             _ => return None,
         };
+        // an underscore may also directly follow the prefix
+        let has_prefix = digits.len() < unsigned.len();
+        let digits = strip_underscores(digits, has_prefix, u8::is_ascii_alphanumeric)?;
         if digits.starts_with(['+', '-']) {
             return None;
         }
-        let rv = i128::from_str_radix(digits, base).ok()?;
+        let rv = i128::from_str_radix(&digits, base).ok()?;
         Some(if negative { -rv } else { rv })
+    }
+
+    /// Parses a float like Python's `float(s)` does.
+    fn parse_float(s: &str) -> Result<f64, Error> {
+        let s = s.trim();
+        // with misplaced underscores, parsing fails on the underscore
+        strip_underscores(s, false, u8::is_ascii_digit)
+            .unwrap_or(Cow::Borrowed(s))
+            .parse::<f64>()
+            .map_err(|err| Error::new(ErrorKind::InvalidOperation, err.to_string()))
+    }
+
+    /// Removes the underscores that Python accepts in numbers, such as in
+    /// `1_000`.  Every underscore has to be followed by a digit, and preceded
+    /// by one unless `leading` allows it at the start.  Returns `None` if an
+    /// underscore is misplaced.
+    fn strip_underscores(
+        s: &str,
+        leading: bool,
+        is_digit: fn(&u8) -> bool,
+    ) -> Option<Cow<'_, str>> {
+        if !s.contains('_') {
+            return Some(Cow::Borrowed(s));
+        }
+        let bytes = s.as_bytes();
+        for (idx, b) in bytes.iter().enumerate() {
+            if *b == b'_' {
+                let before = match idx {
+                    0 => leading,
+                    _ => is_digit(&bytes[idx - 1]),
+                };
+                let after = matches!(bytes.get(idx + 1), Some(b) if is_digit(b));
+                if !before || !after {
+                    return None;
+                }
+            }
+        }
+        Some(Cow::Owned(s.replace('_', "")))
     }
 
     /// Converts a value into a float.
@@ -1177,12 +1220,9 @@ mod builtins {
                 return Ok(default.unwrap_or(Value::from(0.0)));
             }
             ValueRepr::Bool(x) => return Ok(Value::from(*x as u64 as f64)),
-            ValueRepr::String(..) | ValueRepr::SmallStr(_) => value
-                .as_str()
-                .unwrap()
-                .parse::<f64>()
-                .map(Value::from)
-                .map_err(|err| Error::new(ErrorKind::InvalidOperation, err.to_string())),
+            ValueRepr::String(..) | ValueRepr::SmallStr(_) => {
+                parse_float(value.as_str().unwrap()).map(Value::from)
+            }
             ValueRepr::Invalid(_) => return value.clone().validate(),
             _ => as_f64(value, true).map(Value::from).ok_or_else(|| {
                 Error::new(
