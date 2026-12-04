@@ -230,24 +230,35 @@ mod builtins {
 
     /// Checks if this value is a sequence
     ///
+    /// Like in Jinja2, strings, bytes and maps are sequences too.
+    ///
     /// ```jinja
     /// {{ [1, 2, 3] is sequence }} -> true
+    /// {{ "abc" is sequence }} -> true
     /// {{ 42 is sequence }} -> false
     /// ```
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
     pub fn is_sequence(v: &Value) -> bool {
-        v.is_undefined() || matches!(v.kind(), ValueKind::Seq)
+        v.is_undefined()
+            || matches!(
+                v.kind(),
+                ValueKind::Seq | ValueKind::String | ValueKind::Bytes | ValueKind::Map
+            )
     }
 
     /// Checks if this value can be iterated over.
     ///
+    /// Like in Jinja2, `none` is not iterable, even though loops and filters
+    /// treat it as an empty sequence.
+    ///
     /// ```jinja
     /// {{ [1, 2, 3] is iterable }} -> true
     /// {{ 42 is iterable }} -> false
+    /// {{ none is iterable }} -> false
     /// ```
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
     pub fn is_iterable(v: &Value) -> bool {
-        v.try_iter().is_ok()
+        !v.is_none() && v.try_iter().is_ok()
     }
 
     /// Checks if this value is a mapping

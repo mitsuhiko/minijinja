@@ -1075,7 +1075,6 @@ func TestNoneIsAnEmptyIterable(t *testing.T) {
 		{`{{ none|groupby("x") }}`, `[]`},
 		{`{{ none|join(",") }}`, ``},
 		{`{{ none|urlencode }}`, ``},
-		{`{{ none is iterable }}`, `True`},
 		{`{% for x in none|sort %}{{ x }}{% else %}empty{% endfor %}`, `empty`},
 	}
 
@@ -1516,6 +1515,24 @@ func TestUndefinedIsASequence(t *testing.T) {
 		t.Fatalf("render error: %v", err)
 	}
 	if result != "True|True" {
+		t.Fatalf("unexpected result: %q", result)
+	}
+}
+
+func TestTypeTestsClassifyLikeJinja2(t *testing.T) {
+	tmpl, err := NewEnvironment().TemplateFromString(
+		"{{ none is iterable }}|{{ none is sequence }}|{{ 'abc' is sequence }}|" +
+			"{{ {'a': 1} is sequence }}|{{ 42 is sequence }}|" +
+			"{% for x in none %}{{ x }}{% endfor %}{{ none|list }}",
+	)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	result, err := tmpl.Render(nil)
+	if err != nil {
+		t.Fatalf("render error: %v", err)
+	}
+	if result != "False|False|True|True|False|[]" {
 		t.Fatalf("unexpected result: %q", result)
 	}
 }

@@ -51,6 +51,21 @@ fn test_undefined_is_a_sequence() {
 }
 
 #[test]
+fn test_type_tests_classify_like_jinja2() {
+    let env = Environment::new();
+    assert_eq!(
+        env.render_str(
+            "{{ none is iterable }}|{{ none is sequence }}|{{ 'abc' is sequence }}|\
+             {{ {'a': 1} is sequence }}|{{ 42 is sequence }}|\
+             {% for x in none %}{{ x }}{% endfor %}{{ none|list }}",
+            ()
+        )
+        .unwrap(),
+        "False|False|True|True|False|[]"
+    );
+}
+
+#[test]
 fn test_booleans_are_numbers() {
     let env = Environment::new();
     assert_eq!(
