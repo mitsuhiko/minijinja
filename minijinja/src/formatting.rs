@@ -678,6 +678,26 @@ impl FormatSpec {
                     Ok(self.format_number(&num, sign))
                 }
             },
+            // printf-style formatting in Python truncates floats to integers
+            // for 'd' and 'i', so `"%d" % 3.9` gives `3`.
+            Type::Decimal if self.format_style == FormatStyle::Printf => {
+                let val = val.trunc();
+                if val.is_nan() || val.is_infinite() {
+                    let name = if val.is_nan() { "NaN" } else { "infinity" };
+                    return Err(Error::new(
+                        ErrorKind::InvalidOperation,
+                        format!("cannot convert float {name} to integer"),
+                    ));
+                }
+                // `as` saturates, so check the range first
+                if val.abs() >= 2f64.powi(128) {
+                    return Err(Error::new(
+                        ErrorKind::InvalidOperation,
+                        "float is too large to be formatted in decimal format ('d')",
+                    ));
+                }
+                self.format_integer(val.abs() as u128, val < 0.0)
+            }
             Type::Binary
             | Type::Octal
             | Type::LowerHex

@@ -790,6 +790,17 @@ func formatPrintfValue(val value.Value, flags, width, precision string, verb byt
 		}
 		return padding + charStr, nil
 	case 'd', 'i', 'o', 'x', 'X':
+		// Like in Python, 'd' and 'i' truncate floats to integers.
+		if (verb == 'd' || verb == 'i') && val.IsActualFloat() {
+			f, _ := val.AsFloat()
+			switch {
+			case math.IsNaN(f):
+				return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, "cannot convert float NaN to integer")
+			case math.IsInf(f, 0):
+				return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, "cannot convert float infinity to integer")
+			}
+			val = value.FromFloat(math.Trunc(f))
+		}
 		i, ok := val.AsInt()
 		if !ok && val.Kind() == value.KindBool {
 			b, _ := val.AsBool()
