@@ -4,6 +4,7 @@ All notable changes to MiniJinja are documented here.
 
 ## Unreleased
 
+* Fixed the random number generator in `minijinja-contrib` rarely producing the upper bound of a range, so `randrange(10)` could return `10`, the `random` filter could return undefined and `lipsum` could panic with an index out of bounds.
 * Fixed the `format` filter and `str.format` padding non-ASCII strings by their length in bytes in Rust, so `"%5s"|format("äö")` was `" äö"` and `"{:>5}".format("日本")` was not padded at all.  Like in Python and Go, the width now counts characters.
 * The `cycler` function in `minijinja-contrib` now takes its values as arguments like in Jinja2 and as its documentation shows, so `cycler("odd", "even")` no longer fails with "not iterable".  A single list or iterable is still taken as the values, as before in Rust, and now also in Go.  It also gained Jinja2's `reset()` method and `current` attribute.  This applies to the function registered by `add_to_environment`; the public `cycler` function still takes a list.  In Go, `current` now returns the value that `next()` returns next instead of the previous one, and `cycler()` without values fails like in Rust.
 * The `filesizeformat` filter in `minijinja-contrib` now also accepts `binary` as a keyword argument for Jinja2 compatibility, so `filesizeformat(binary=true)` no longer fails with "cannot convert map to bool".  This applies to the filter registered by `add_to_environment`; the public `filesizeformat` function is unchanged.
