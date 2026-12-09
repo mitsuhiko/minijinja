@@ -1741,17 +1741,43 @@ func (p *Parser) parseCallBlock(span Span) (*CallBlock, *Error) {
 }
 
 func (p *Parser) parseDo() (*Do, *Error) {
-	expr, err := p.parseExpr()
-	if err != nil {
-		return nil, err
+	// Jinja2 uses parse_tuple here, so a conditional or a comma-separated
+	// list of expressions is valid. A trailing comma makes a one-item tuple.
+	span := p.currentSpan()
+	var items []Expr
+	isTuple := false
+
+	for {
+		if len(items) > 0 {
+			if _, err := p.expect(lexer.TokenComma, "`,`"); err != nil {
+				return nil, err
+			}
+		}
+		if p.matches(lexer.TokenBlockEnd) {
+			break
+		}
+		expr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, expr)
+		if p.matches(lexer.TokenComma) {
+			isTuple = true
+		} else {
+			break
+		}
 	}
 
-	call, ok := expr.(*Call)
-	if !ok {
-		return nil, p.syntaxError(fmt.Sprintf("expected call expression in do block, got %s", exprDescription(expr)))
+	var expr Expr
+	if !isTuple && len(items) == 1 {
+		expr = items[0]
+	} else if len(items) == 0 {
+		// Without parentheses, an empty tuple is not an expression.
+		return nil, p.syntaxError("unexpected end of block, expected expression")
+	} else {
+		expr = &Tuple{Items: items, span: p.expandSpan(span)}
 	}
-
-	return &Do{Call: call, CallSpan: call.span}, nil
+	return &Do{Expr: expr}, nil
 }
 
 func exprDescription(e Expr) string {

@@ -1381,14 +1381,39 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_do(&mut self) -> Result<ast::Do<'a>, Error> {
-        let call = match ok!(self.parse_expr()) {
-            ast::Expr::Call(call) => call,
-            expr => syntax_error!(
-                "expected call expression in call block, got {}",
-                expr.description()
-            ),
+        // Jinja2 uses parse_tuple here, so a conditional or a comma-separated
+        // list of expressions is valid. A trailing comma makes a one-item tuple.
+        let span = self.stream.current_span();
+        let mut items = Vec::new();
+        let mut is_tuple = false;
+
+        loop {
+            if !items.is_empty() {
+                expect_token!(self, Token::Comma, "`,`");
+            }
+            if matches_token!(self, Token::BlockEnd) {
+                break;
+            }
+            items.push(ok!(self.parse_expr()));
+            if matches_token!(self, Token::Comma) {
+                is_tuple = true;
+            } else {
+                break;
+            }
+        }
+
+        let expr = if !is_tuple && items.len() == 1 {
+            items.into_iter().next().unwrap()
+        } else if items.is_empty() {
+            // Without parentheses, an empty tuple is not an expression.
+            syntax_error!("unexpected end of block, expected expression");
+        } else {
+            ast::Expr::Tuple(Spanned::new(
+                ast::Tuple { items },
+                self.stream.expand_span(span),
+            ))
         };
-        Ok(ast::Do { call })
+        Ok(ast::Do { expr })
     }
 
     /// Parses an expression and returns it together with a span that covers
