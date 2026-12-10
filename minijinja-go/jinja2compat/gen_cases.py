@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Records Jinja2 and Rust MiniJinja behaviour for the compatibility corpus.
 
-Run this with a Python that has Jinja2 and the MiniJinja Python bindings
-installed to regenerate ``testdata/cases.json``:
-
-    uvx --with jinja2==3.1.6 --with minijinja==3.0.0 python gen_cases.py
+Run this with Jinja2 and the MiniJinja Python bindings built from the
+reference Git revision installed to regenerate ``testdata/cases.json``.
+See README.md for the pinned reference versions and setup.
 
 The Go test in this package renders the same templates with MiniJinja and
 compares the result against what Jinja2 produced here.  The output of the
@@ -287,15 +286,19 @@ def main() -> None:
             entry["rust"] = minijinja.Environment().render_str(template, **context)
         except minijinja.TemplateError as exc:
             entry["rust_error"] = True
+            entry["rust_error_kind"] = exc.kind
             entry["rust"] = exc.message
         cases.append(entry)
 
     corpus = {
-        "jinja2_version": jinja2.__version__,
+        "jinja2_version": version("jinja2"),
         "minijinja_version": version("minijinja"),
         "context": CONTEXT,
         "cases": cases,
     }
+    revision = os.environ.get("MINIJINJA_REFERENCE_REVISION")
+    if revision:
+        corpus["minijinja_revision"] = revision
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "cases.json")
     with open(out, "w", encoding="utf-8") as handle:
         json.dump(corpus, handle, ensure_ascii=False, indent=1)

@@ -1,6 +1,6 @@
 {
  "jinja2_version": "3.1.6",
- "minijinja_version": "3.0.0",
+ "minijinja_version": "3.1.0",
  "context": {
   "s": "abc",
   "s_ru": "дом",
@@ -235,8 +235,7 @@
    "name": "str/repeat-negative",
    "template": "[{{ 'ab' * -1 }}]",
    "jinja2": "[]",
-   "rust_error": true,
-   "rust": "invalid operation: strings can only be multiplied with integers (in <string>:1)"
+   "rust": "[]"
   },
   {
    "name": "str/concat-plus",
@@ -261,6 +260,7 @@
    "template": "{{ '%s-%s' % (1, 2) }}",
    "jinja2": "1-2",
    "rust_error": true,
+   "rust_error_kind": "InvalidOperation",
    "rust": "invalid operation: tried to use % operator on unsupported types string and sequence (in <string>:1)"
   },
   {
@@ -292,6 +292,7 @@
    "template": "[{{ s_empty|int }}]",
    "jinja2": "[0]",
    "rust_error": true,
+   "rust_error_kind": "InvalidOperation",
    "rust": "invalid operation: cannot parse float from empty string (in <string>:1)"
   },
   {
@@ -299,6 +300,7 @@
    "template": "[{{ s|int }}]",
    "jinja2": "[0]",
    "rust_error": true,
+   "rust_error_kind": "InvalidOperation",
    "rust": "invalid operation: invalid float literal (in <string>:1)"
   },
   {
@@ -306,21 +308,20 @@
    "template": "[{{ l|int }}]",
    "jinja2": "[0]",
    "rust_error": true,
+   "rust_error_kind": "InvalidOperation",
    "rust": "invalid operation: cannot convert sequence to integer (in <string>:1)"
   },
   {
    "name": "num/int-with-default",
    "template": "{{ s|int(5) }}",
    "jinja2": "5",
-   "rust_error": true,
-   "rust": "too many arguments (in <string>:1)"
+   "rust": "5"
   },
   {
    "name": "num/int-with-base",
    "template": "{{ 'ff'|int(0, 16) }}",
    "jinja2": "255",
-   "rust_error": true,
-   "rust": "too many arguments (in <string>:1)"
+   "rust": "255"
   },
   {
    "name": "num/int-overflow",
@@ -333,6 +334,7 @@
    "template": "[{{ s|float }}]",
    "jinja2": "[0.0]",
    "rust_error": true,
+   "rust_error_kind": "InvalidOperation",
    "rust": "invalid operation: invalid float literal (in <string>:1)"
   },
   {
@@ -381,15 +383,13 @@
    "name": "num/round-ceil",
    "template": "{{ 1.1|round(0, 'ceil') }}",
    "jinja2": "2.0",
-   "rust_error": true,
-   "rust": "too many arguments (in <string>:1)"
+   "rust": "2.0"
   },
   {
    "name": "num/round-floor",
    "template": "{{ 1.9|round(0, 'floor') }}",
    "jinja2": "1.0",
-   "rust_error": true,
-   "rust": "too many arguments (in <string>:1)"
+   "rust": "1.0"
   },
   {
    "name": "num/div",
@@ -449,8 +449,7 @@
    "name": "num/pow-negative-exponent",
    "template": "{{ 2 ** -1 }}",
    "jinja2": "0.5",
-   "rust_error": true,
-   "rust": "invalid operation: unable to calculate 2 ** -1 (in <string>:1)"
+   "rust": "0.5"
   },
   {
    "name": "num/whole-float-render",
@@ -522,7 +521,7 @@
    "name": "bool/compare-with-int",
    "template": "{{ 1 > t }}",
    "jinja2": "False",
-   "rust": "True"
+   "rust": "False"
   },
   {
    "name": "bool/equal-to-int",
@@ -535,6 +534,7 @@
    "template": "{{ t|abs }}",
    "jinja2": "1",
    "rust_error": true,
+   "rust_error_kind": "InvalidOperation",
    "rust": "invalid operation: cannot get absolute value (in <string>:1)"
   },
   {
@@ -585,6 +585,7 @@
    "error": true,
    "jinja2": "TypeError",
    "rust_error": true,
+   "rust_error_kind": "InvalidOperation",
    "rust": "invalid operation: cannot calculate length of value of type none (in <string>:1)"
   },
   {
@@ -699,29 +700,25 @@
    "name": "seq/min-attribute",
    "template": "{{ objs|min(attribute='n') }}",
    "jinja2": "{'n': 1, 'k': 'y'}",
-   "rust_error": true,
-   "rust": "too many arguments (in <string>:1)"
+   "rust": "{'n': 1, 'k': 'y'}"
   },
   {
    "name": "seq/max-attribute",
    "template": "{{ objs|max(attribute='n') }}",
    "jinja2": "{'n': 3, 'k': 'x'}",
-   "rust_error": true,
-   "rust": "too many arguments (in <string>:1)"
+   "rust": "{'n': 3, 'k': 'x'}"
   },
   {
    "name": "seq/sum-attribute",
    "template": "{{ objs|sum(attribute='n') }}",
    "jinja2": "6",
-   "rust_error": true,
-   "rust": "too many arguments (in <string>:1)"
+   "rust": "6"
   },
   {
    "name": "seq/join-attribute",
    "template": "{{ objs|join(',', attribute='n') }}",
    "jinja2": "2,1,3",
-   "rust_error": true,
-   "rust": "too many arguments (in <string>:1)"
+   "rust": "2,1,3"
   },
   {
    "name": "seq/groupby",
@@ -745,8 +742,7 @@
    "name": "seq/repeat-negative",
    "template": "{{ [1] * -1 }}",
    "jinja2": "[]",
-   "rust_error": true,
-   "rust": "invalid operation: sequences and iterables can only be multiplied with integers (in <string>:1)"
+   "rust": "[]"
   },
   {
    "name": "seq/in",
@@ -1012,6 +1008,7 @@
    "error": true,
    "jinja2": "TypeError",
    "rust_error": true,
+   "rust_error_kind": "TooManyArguments",
    "rust": "too many arguments (in <string>:1)"
   },
   {
@@ -1020,7 +1017,8 @@
    "error": true,
    "jinja2": "TypeError",
    "rust_error": true,
-   "rust": "too many arguments (in <string>:1)"
+   "rust_error_kind": "TooManyArguments",
+   "rust": "too many arguments: unknown keyword argument 'nonsense' (in <string>:1)"
   },
   {
    "name": "args/too-many-positional",
@@ -1028,6 +1026,7 @@
    "error": true,
    "jinja2": "TypeError",
    "rust_error": true,
+   "rust_error_kind": "TooManyArguments",
    "rust": "too many arguments (in <string>:1)"
   },
   {
@@ -1040,8 +1039,7 @@
    "name": "args/replace-count",
    "template": "{{ 'aaa'|replace('a', 'b', 2) }}",
    "jinja2": "bba",
-   "rust_error": true,
-   "rust": "too many arguments (in <string>:1)"
+   "rust": "bba"
   },
   {
    "name": "flow/with",
@@ -1163,6 +1161,7 @@
    "error": true,
    "jinja2": "UndefinedError",
    "rust_error": true,
+   "rust_error_kind": "UndefinedError",
    "rust": "undefined value: `nope` is undefined (in <string>:1)"
   },
   {
@@ -1177,6 +1176,7 @@
    "error": true,
    "jinja2": "UndefinedError",
    "rust_error": true,
+   "rust_error_kind": "UndefinedError",
    "rust": "undefined value: `d.nope` is undefined (in <string>:1)"
   },
   {
@@ -1273,8 +1273,7 @@
    "name": "missing/truncate",
    "template": "{{ 'hello world, how are you'|truncate(12) }}",
    "jinja2": "hello...",
-   "rust_error": true,
-   "rust": "too many arguments (in <string>:1)"
+   "rust": "hello..."
   },
   {
    "name": "missing/striptags",
@@ -1286,14 +1285,14 @@
    "name": "missing/wordwrap",
    "template": "{{ 'aaa bbb ccc ddd'|wordwrap(7) }}",
    "jinja2": "aaa bbb\nccc ddd",
-   "rust_error": true,
-   "rust": "too many arguments (in <string>:1)"
+   "rust": "aaa bbb\nccc ddd"
   },
   {
    "name": "missing/wordcount",
    "template": "{{ 'a b c'|wordcount }}",
    "jinja2": "3",
    "rust_error": true,
+   "rust_error_kind": "UnknownFilter",
    "rust": "unknown filter: filter wordcount is unknown (in <string>:1)"
   },
   {
@@ -1307,6 +1306,7 @@
    "template": "[{{ 'x'|center(5) }}]",
    "jinja2": "[  x  ]",
    "rust_error": true,
+   "rust_error_kind": "UnknownFilter",
    "rust": "unknown filter: filter center is unknown (in <string>:1)"
   },
   {
@@ -1314,6 +1314,7 @@
    "template": "{{ '<b>'|forceescape }}",
    "jinja2": "&lt;b&gt;",
    "rust_error": true,
+   "rust_error_kind": "UnknownFilter",
    "rust": "unknown filter: filter forceescape is unknown (in <string>:1)"
   },
   {
@@ -1321,6 +1322,7 @@
    "template": "{{ d|xmlattr }}",
    "jinja2": " b=\"2\" a=\"1\"",
    "rust_error": true,
+   "rust_error_kind": "UnknownFilter",
    "rust": "unknown filter: filter xmlattr is unknown (in <string>:1)"
   },
   {
@@ -1328,6 +1330,7 @@
    "template": "{{ 'see example.com'|urlize }}",
    "jinja2": "see <a href=\"https://example.com\" rel=\"noopener\">example.com</a>",
    "rust_error": true,
+   "rust_error_kind": "UnknownFilter",
    "rust": "unknown filter: filter urlize is unknown (in <string>:1)"
   },
   {
@@ -1341,7 +1344,9 @@
    "template": "{{ i is callable }}",
    "jinja2": "False",
    "rust_error": true,
+   "rust_error_kind": "UnknownTest",
    "rust": "unknown test: test callable is unknown (in <string>:1)"
   }
- ]
+ ],
+ "minijinja_revision": "8fcdab5be1c6aaecacd256bf7ea77d14423b693c"
 }

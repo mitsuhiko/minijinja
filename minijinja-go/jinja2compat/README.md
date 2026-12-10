@@ -18,16 +18,27 @@ Each entry also has a kind, which the test checks against the Rust output:
 * `shared`: Rust MiniJinja renders the same, so the divergence is MiniJinja's
   and changing it is a design question for both implementations.
 
-The Rust output is recorded through the MiniJinja Python bindings with their
-default settings. These enable the pycompat methods and register a few
-`minijinja-contrib` filters (such as `striptags` and `filesizeformat`), so the
-Rust reference includes them.
+For Rust and Go, failures are compared by their MiniJinja error kind, not
+just by whether they failed. Jinja2 failures are only compared as errors;
+its Python exception types do not map directly to MiniJinja error kinds.
 
-To regenerate the corpus after adding cases to `gen_cases.py`, run it with a
-Python that has Jinja2 and MiniJinja installed:
+The Rust output is recorded from the MiniJinja Python bindings built from the
+Git revision in `testdata/cases.json`. These enable the pycompat methods and
+register a few `minijinja-contrib` filters (such as `striptags` and
+`filesizeformat`), so the Rust reference includes them. Comparing with the
+pinned source revision matters: a released wheel with the same package version
+may not contain newer changes from `main`.
+
+To regenerate the corpus, create an isolated Python 3.14.10 environment with
+Jinja2 3.1.6 and MarkupSafe 3.0.3. Build and install `minijinja-py` from the
+revision recorded in the corpus (for example, in a separate Git worktree):
 
 ```sh
-uvx --with jinja2==3.1.6 --with minijinja==3.0.0 python gen_cases.py
+REF=$(python -c 'import json; print(json.load(open("minijinja-go/jinja2compat/testdata/cases.json"))["minijinja_revision"])')
+git worktree add --detach /tmp/minijinja-reference "$REF"
+uv pip install --python /path/to/venv/bin/python -e /tmp/minijinja-reference/minijinja-py
+MINIJINJA_REFERENCE_REVISION="$REF" /path/to/venv/bin/python minijinja-go/jinja2compat/gen_cases.py
+git worktree remove /tmp/minijinja-reference
 ```
 
 The Go test never shells out to Python; it only reads the recorded outputs, so
