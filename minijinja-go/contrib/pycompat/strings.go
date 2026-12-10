@@ -158,6 +158,8 @@ func stringMethod(state *minijinja.State, val value.Value, method string, args [
 			return value.Undefined(), err
 		}
 		return value.FromBool(matched), nil
+	case "format":
+		return formatMethod(state, s, args, kwargs)
 	case "join":
 		return joinMethod(state, s, args, kwargs)
 	default:

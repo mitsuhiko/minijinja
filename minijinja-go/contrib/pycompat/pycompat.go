@@ -5,10 +5,10 @@
 //	env.SetUnknownMethodCallback(pycompat.UnknownMethodCallback)
 //
 // Supported string methods include upper, lower, strip, replace, split,
-// splitlines, count, find, startswith, endswith and join. Mapping get/keys/
-// values/items and sequence count are also provided. Mapping views are
-// materialized as iterable snapshots. String formatting via str.format is not
-// currently implemented.
+// splitlines, count, find, startswith, endswith, join and format. Mapping
+// get/keys/values/items and sequence count are also provided. Mapping views
+// are materialized as iterable snapshots. To limit allocations, str.format
+// rejects widths or precisions greater than 10,000,000.
 package pycompat
 
 import (
