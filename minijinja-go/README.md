@@ -127,7 +127,7 @@ Use `{{ super() }}` to include the parent block's content:
 ## Optional contrib filters
 
 The `contrib` package provides opt-in `pluralize`, `filesizeformat`,
-`truncate`, `wordcount`, and `striptags` filters:
+`truncate`, `wordcount`, `wordwrap`, and `striptags` filters:
 
 ```go
 import "github.com/mitsuhiko/minijinja/minijinja-go/v3/contrib"
