@@ -66,6 +66,7 @@ package value
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -75,6 +76,73 @@ import (
 	"strings"
 	"unicode/utf8"
 )
+
+const maxValueDepth = 128
+
+// ErrRecursiveValue is returned when formatting a value that references itself.
+var ErrRecursiveValue = errors.New("cannot format recursive value")
+
+// ErrRecursionLimit is returned when formatting exceeds the maximum container nesting depth.
+var ErrRecursionLimit = errors.New("recursion limit exceeded")
+
+type containerID struct {
+	typ    reflect.Type
+	ptr    uintptr
+	length int
+}
+
+func containerIdentity(v any) (containerID, bool) {
+	if v == nil {
+		return containerID{}, false
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Chan, reflect.UnsafePointer:
+		ptr := rv.Pointer()
+		if ptr == 0 {
+			return containerID{}, false
+		}
+		return containerID{typ: rv.Type(), ptr: ptr}, true
+	case reflect.Slice:
+		if rv.Len() == 0 {
+			return containerID{}, false
+		}
+		return containerID{typ: rv.Type(), ptr: rv.Pointer(), length: rv.Len()}, true
+	default:
+		return containerID{}, false
+	}
+}
+
+type formatState struct {
+	seen            []containerID
+	depth           int
+	failOnRecursion bool
+}
+
+func (s *formatState) enter(id containerID, hasID bool) error {
+	if hasID {
+		for _, prev := range s.seen {
+			if prev == id {
+				return ErrRecursiveValue
+			}
+		}
+	}
+	if s.depth >= maxValueDepth {
+		return ErrRecursionLimit
+	}
+	if hasID {
+		s.seen = append(s.seen, id)
+	}
+	s.depth++
+	return nil
+}
+
+func (s *formatState) leave(hasID bool) {
+	s.depth--
+	if hasID {
+		s.seen = s.seen[:len(s.seen)-1]
+	}
+}
 
 // Callable is an interface for callable objects like functions and macros.
 //
@@ -959,84 +1027,159 @@ func (v Value) IsTrue() bool {
 
 // String returns a string representation of the value.
 func (v Value) String() string {
-	switch d := v.data.(type) {
-	case undefinedType:
-		return ""
-	case noneType:
-		return "None"
-	case bool:
-		if d {
-			return "True"
-		}
-		return "False"
-	case int64:
-		return strconv.FormatInt(d, 10)
-	case bigIntValue:
-		return d.String()
-	case float64:
-		return formatFloat(d, false)
-	case string:
-		return d
-	case safeString:
-		return string(d)
-	case []byte:
-		return string(d)
-	case []Value:
-		return formatSequence(d, false)
-	case tupleValue:
-		return formatSequence([]Value(d), true)
-	case *Iterator:
-		var parts []string
-		for _, item := range d.items {
-			parts = append(parts, item.Repr())
-		}
-		return "[" + strings.Join(parts, ", ") + "]"
-	case map[string]Value:
-		return formatStringMap(d)
-	case *Map:
-		return formatMap(d)
-	default:
-		return fmt.Sprintf("%v", d)
-	}
+	s, _ := formatValue(v, false, &formatState{})
+	return s
+}
+
+// TryString returns a string representation of the value, returning an error
+// if a recursive or overly nested container value is encountered.
+func (v Value) TryString() (string, error) {
+	return formatValue(v, false, &formatState{failOnRecursion: true})
 }
 
 // Repr returns a debug representation of the value.
 func (v Value) Repr() string {
+	s, _ := formatValue(v, true, &formatState{})
+	return s
+}
+
+// TryRepr returns a debug representation of the value, returning an error if
+// a recursive or overly nested container value is encountered.
+func (v Value) TryRepr() (string, error) {
+	return formatValue(v, true, &formatState{failOnRecursion: true})
+}
+
+func formatValue(v Value, repr bool, state *formatState) (string, error) {
 	switch d := v.data.(type) {
 	case undefinedType:
-		return "undefined"
+		if repr {
+			return "undefined", nil
+		}
+		return "", nil
 	case noneType:
-		return "None"
+		return "None", nil
 	case bool:
 		if d {
-			return "True"
+			return "True", nil
 		}
-		return "False"
+		return "False", nil
 	case int64:
-		return strconv.FormatInt(d, 10)
+		return strconv.FormatInt(d, 10), nil
 	case bigIntValue:
-		return d.String()
+		return d.String(), nil
 	case float64:
-		return formatFloat(d, true)
+		return formatFloat(d, repr), nil
 	case string:
-		return pythonStringRepr(d)
+		if repr {
+			return pythonStringRepr(d), nil
+		}
+		return d, nil
 	case safeString:
-		return pythonStringRepr(string(d))
+		if repr {
+			return pythonStringRepr(string(d)), nil
+		}
+		return string(d), nil
 	case []byte:
-		return fmt.Sprintf("b%q", d)
+		if repr {
+			return fmt.Sprintf("b%q", d), nil
+		}
+		return string(d), nil
 	case []Value:
-		return formatSequence(d, false)
+		if len(d) == 0 {
+			return "[]", nil
+		}
+		id, hasID := containerIdentity(d)
+		if err := state.enter(id, hasID); err != nil {
+			if state.failOnRecursion {
+				return "", err
+			}
+			return "[...]", nil
+		}
+		defer state.leave(hasID)
+		return formatSequenceWith(d, false, state)
 	case tupleValue:
-		return formatSequence([]Value(d), true)
+		if len(d) == 0 {
+			return "()", nil
+		}
+		id, hasID := containerIdentity(d)
+		if err := state.enter(id, hasID); err != nil {
+			if state.failOnRecursion {
+				return "", err
+			}
+			return "(...)", nil
+		}
+		defer state.leave(hasID)
+		return formatSequenceWith([]Value(d), true, state)
 	case *Iterator:
-		return formatSequence(d.items, false)
+		if len(d.items) == 0 {
+			return "[]", nil
+		}
+		id, hasID := containerIdentity(d)
+		if err := state.enter(id, hasID); err != nil {
+			if state.failOnRecursion {
+				return "", err
+			}
+			return "[...]", nil
+		}
+		defer state.leave(hasID)
+		return formatSequenceWith(d.items, false, state)
 	case map[string]Value:
-		return formatStringMap(d)
+		if len(d) == 0 {
+			return "{}", nil
+		}
+		id, hasID := containerIdentity(d)
+		if err := state.enter(id, hasID); err != nil {
+			if state.failOnRecursion {
+				return "", err
+			}
+			return "{...}", nil
+		}
+		defer state.leave(hasID)
+		return formatStringMapWith(d, state)
 	case *Map:
-		return formatMap(d)
+		if d.Len() == 0 {
+			return "{}", nil
+		}
+		id, hasID := containerIdentity(d)
+		if err := state.enter(id, hasID); err != nil {
+			if state.failOnRecursion {
+				return "", err
+			}
+			return "{...}", nil
+		}
+		defer state.leave(hasID)
+		return formatMapWith(d, state)
+	case Object:
+		return formatObject(d, state)
 	default:
-		return fmt.Sprintf("%v", d)
+		return fmt.Sprintf("%v", d), nil
 	}
+}
+
+func formatObject(obj Object, state *formatState) (string, error) {
+	if fmtObj, ok := obj.(ObjectWithFormat); ok {
+		id, hasID := containerIdentity(obj)
+		if err := state.enter(id, hasID); err != nil {
+			if state.failOnRecursion {
+				return "", err
+			}
+			switch GetObjectRepr(obj) {
+			case ObjectReprMap:
+				return "{...}", nil
+			case ObjectReprSeq:
+				return "(...)", nil
+			case ObjectReprIterable:
+				return "[...]", nil
+			default:
+				return "...", nil
+			}
+		}
+		defer state.leave(hasID)
+		return fmtObj.FormatObject(func(child Value) (string, error) {
+			return formatValue(child, true, state)
+		})
+	}
+	return fmt.Sprintf("%v", obj), nil
 }
 
 // formatFloat formats a float like Rust formats an f64: the shortest
@@ -1064,8 +1207,8 @@ func formatFloat(f float64, debug bool) string {
 	return s
 }
 
-// formatStringMap formats a Go map with sorted keys.
-func formatStringMap(m map[string]Value) string {
+// formatStringMapWith formats a Go map with sorted keys.
+func formatStringMapWith(m map[string]Value, state *formatState) (string, error) {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
@@ -1073,33 +1216,49 @@ func formatStringMap(m map[string]Value) string {
 	sort.Strings(keys)
 	parts := make([]string, len(keys))
 	for i, k := range keys {
-		parts[i] = pythonStringRepr(k) + ": " + m[k].Repr()
+		vs, err := formatValue(m[k], true, state)
+		if err != nil {
+			return "", err
+		}
+		parts[i] = pythonStringRepr(k) + ": " + vs
 	}
-	return "{" + strings.Join(parts, ", ") + "}"
+	return "{" + strings.Join(parts, ", ") + "}", nil
 }
 
-// formatMap formats a map in insertion order.
-func formatMap(m *Map) string {
+// formatMapWith formats a map in insertion order.
+func formatMapWith(m *Map, state *formatState) (string, error) {
 	parts := make([]string, m.Len())
 	for i, k := range m.keys {
-		parts[i] = k.Repr() + ": " + m.values[i].Repr()
+		ks, err := formatValue(k, true, state)
+		if err != nil {
+			return "", err
+		}
+		vs, err := formatValue(m.values[i], true, state)
+		if err != nil {
+			return "", err
+		}
+		parts[i] = ks + ": " + vs
 	}
-	return "{" + strings.Join(parts, ", ") + "}"
+	return "{" + strings.Join(parts, ", ") + "}", nil
 }
 
-func formatSequence(items []Value, tuple bool) string {
+func formatSequenceWith(items []Value, tuple bool, state *formatState) (string, error) {
 	parts := make([]string, len(items))
 	for i, item := range items {
-		parts[i] = item.Repr()
+		s, err := formatValue(item, true, state)
+		if err != nil {
+			return "", err
+		}
+		parts[i] = s
 	}
 	if tuple {
 		suffix := ""
 		if len(items) == 1 {
 			suffix = ","
 		}
-		return "(" + strings.Join(parts, ", ") + suffix + ")"
+		return "(" + strings.Join(parts, ", ") + suffix + ")", nil
 	}
-	return "[" + strings.Join(parts, ", ") + "]"
+	return "[" + strings.Join(parts, ", ") + "]", nil
 }
 
 func pythonStringRepr(s string) string {

@@ -835,9 +835,9 @@ func TestEndingWith(_ filters.State, val value.Value, args []value.Value) (bool,
 //	  -> true
 //	{{ [1, 2, 3] is containing(2) }}
 //	  -> true
-func TestContaining(_ filters.State, val value.Value, args []value.Value) (bool, error) {
+func TestContaining(state filters.State, val value.Value, args []value.Value) (bool, error) {
 	if len(args) < 1 {
 		return false, nil
 	}
-	return val.Contains(args[0]), nil
+	return fuel.Of(state).Contains(val, args[0])
 }

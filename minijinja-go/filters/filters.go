@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"net/url"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,6 +21,52 @@ import (
 	"github.com/mitsuhiko/minijinja/minijinja-go/v3/internal/jsonvalue"
 	"github.com/mitsuhiko/minijinja/minijinja-go/v3/value"
 )
+
+const maxPprintDepth = 128
+
+type pprintContainerID struct {
+	typ    reflect.Type
+	ptr    uintptr
+	length int
+}
+
+func pprintIdentity(v any) (pprintContainerID, bool) {
+	if v == nil {
+		return pprintContainerID{}, false
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Chan, reflect.UnsafePointer:
+		ptr := rv.Pointer()
+		if ptr == 0 {
+			return pprintContainerID{}, false
+		}
+		return pprintContainerID{typ: rv.Type(), ptr: ptr}, true
+	case reflect.Slice:
+		if rv.Len() == 0 {
+			return pprintContainerID{}, false
+		}
+		return pprintContainerID{typ: rv.Type(), ptr: rv.Pointer(), length: rv.Len()}, true
+	default:
+		return pprintContainerID{}, false
+	}
+}
+
+func tryString(val value.Value) (string, error) {
+	s, err := val.TryString()
+	if err != nil {
+		return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, err.Error())
+	}
+	return s, nil
+}
+
+func tryRepr(val value.Value) (string, error) {
+	s, err := val.TryRepr()
+	if err != nil {
+		return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, err.Error())
+	}
+	return s, nil
+}
 
 // State provides access to the runtime context for filters and tests.
 //
@@ -72,20 +119,28 @@ func autoEscapeEnabled(state State) bool {
 
 func formatForSafeOutput(state State, val value.Value, forceEscape bool) (string, error) {
 	if val.IsSafe() {
-		return val.String(), nil
+		return tryString(val)
 	}
 	if forceEscape {
 		if formatter, ok := state.(escapedValueFormatter); ok {
 			return formatter.FormatEscaped(val)
 		}
 		if !autoEscapeEnabled(state) {
-			return EscapeHTML(val.String()), nil
+			s, err := tryString(val)
+			if err != nil {
+				return "", err
+			}
+			return EscapeHTML(s), nil
 		}
 	}
 	if formatter, ok := state.(valueFormatter); ok {
 		return formatter.Format(val)
 	}
-	return EscapeHTML(val.String()), nil
+	s, err := tryString(val)
+	if err != nil {
+		return "", err
+	}
+	return EscapeHTML(s), nil
 }
 
 // stringInput returns the string a string filter works on. Like StringInput in
@@ -99,7 +154,7 @@ func stringInput(state State, val value.Value) (string, error) {
 	if s, ok := val.AsString(); ok {
 		return s, nil
 	}
-	return val.String(), nil
+	return tryString(val)
 }
 
 // stringOrBytesInput returns the string for string and bytes values. Like
@@ -399,7 +454,11 @@ func FilterTrim(state State, val value.Value, args []value.Value, _ map[string]v
 	if len(args) > 0 && !args[0].IsNone() && !args[0].IsUndefined() {
 		chars, ok := args[0].AsString()
 		if !ok {
-			chars = args[0].String()
+			var err error
+			chars, err = tryString(args[0])
+			if err != nil {
+				return value.Undefined(), err
+			}
 		}
 		return preserveSafety(val, strings.Trim(s, chars)), nil
 	}
@@ -753,9 +812,15 @@ func formatPrintfValue(val value.Value, flags, width, precision string, verb byt
 		if precision != "" {
 			format += "." + precision
 		}
-		text := val.String()
+		var text string
 		if f, ok := val.AsFloat(); ok && val.IsActualFloat() {
 			text = pythonFloatString(f)
+		} else {
+			var err error
+			text, err = tryString(val)
+			if err != nil {
+				return "", err
+			}
 		}
 		return fmt.Sprintf(format+"s", text), nil
 	case 'c':
@@ -1053,7 +1118,10 @@ func FilterString(state State, val value.Value, _ []value.Value, _ map[string]va
 	if val.Kind() == value.KindString {
 		return val, nil
 	}
-	rv := val.String()
+	rv, err := tryString(val)
+	if err != nil {
+		return value.Undefined(), err
+	}
 	if isContainer(val) {
 		if err := chargeSerialized(state, len(rv)); err != nil {
 			return value.Undefined(), err
@@ -1644,7 +1712,11 @@ func FilterJoin(state State, val value.Value, args []value.Value, kwargs map[str
 	sep := ""
 	sepSafe := false
 	if hasSep {
-		sep = sepVal.String()
+		var err error
+		sep, err = tryString(sepVal)
+		if err != nil {
+			return value.Undefined(), err
+		}
 		sepSafe = sepVal.IsSafe()
 	}
 
@@ -1662,7 +1734,7 @@ func FilterJoin(state State, val value.Value, args []value.Value, kwargs map[str
 	}
 	if !outputSafe {
 		rv, err := joinItems(state, items, sep, func(item value.Value) (string, error) {
-			return item.String(), nil
+			return tryString(item)
 		})
 		if err != nil {
 			return value.Undefined(), err
@@ -1822,6 +1894,10 @@ func FilterUnique(state State, val value.Value, args []value.Value, kwargs map[s
 // the same item, also inside of sequences, while strings never collide with
 // other values.
 func uniqueKey(v value.Value, caseSensitive bool) string {
+	return uniqueKeyWith(v, caseSensitive, nil, 0)
+}
+
+func uniqueKeyWith(v value.Value, caseSensitive bool, seen []pprintContainerID, depth int) string {
 	if s, ok := v.AsString(); ok {
 		if !caseSensitive {
 			s = strings.ToLower(s)
@@ -1829,6 +1905,27 @@ func uniqueKey(v value.Value, caseSensitive bool) string {
 		return "s:" + strconv.Quote(s)
 	}
 	if items, ok := v.AsSlice(); ok {
+		id, hasID := pprintIdentity(v.Raw())
+		if hasID {
+			for _, prev := range seen {
+				if prev == id {
+					if v.IsTuple() {
+						return "t:..."
+					}
+					return "l:..."
+				}
+			}
+		}
+		if depth >= maxPprintDepth {
+			if v.IsTuple() {
+				return "t:..."
+			}
+			return "l:..."
+		}
+		nextSeen := seen
+		if hasID {
+			nextSeen = append(seen[:len(seen):len(seen)], id)
+		}
 		var b strings.Builder
 		if v.IsTuple() {
 			b.WriteString("t:")
@@ -1836,7 +1933,7 @@ func uniqueKey(v value.Value, caseSensitive bool) string {
 			b.WriteString("l:")
 		}
 		for _, item := range items {
-			b.WriteString(uniqueKey(item, true))
+			b.WriteString(uniqueKeyWith(item, true, nextSeen, depth+1))
 			b.WriteByte(',')
 		}
 		return b.String()
@@ -2828,9 +2925,20 @@ func (g *groupObject) GetItem(key value.Value) value.Value {
 	return value.Undefined()
 }
 
+func (g *groupObject) FormatObject(format func(value.Value) (string, error)) (string, error) {
+	grouperRepr, err := format(g.grouper)
+	if err != nil {
+		return "", err
+	}
+	listRepr, err := format(value.FromSlice(g.list))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("(%s, %s)", grouperRepr, listRepr), nil
+}
+
 func (g *groupObject) String() string {
-	listRepr := value.FromSlice(g.list).Repr()
-	return fmt.Sprintf("(%s, %s)", g.grouper.Repr(), listRepr)
+	return value.FromObject(g).String()
 }
 
 // FilterChain chains multiple iterables into a single iterable.
@@ -3786,48 +3894,96 @@ func FilterIndent(state State, val value.Value, args []value.Value, kwargs map[s
 //
 //	<pre>{{ complex_object|pprint }}</pre>
 func FilterPprint(state State, val value.Value, _ []value.Value, _ map[string]value.Value) (value.Value, error) {
-	rv := pprintValue(val, 0)
+	rv, err := pprintValue(val, 0, nil, 0)
+	if err != nil {
+		return value.Undefined(), err
+	}
 	if err := chargeSerialized(state, len(rv)); err != nil {
 		return value.Undefined(), err
 	}
 	return value.FromString(rv), nil
 }
 
-func pprintValue(val value.Value, indent int) string {
+func pprintValue(val value.Value, indent int, seen []pprintContainerID, depth int) (string, error) {
 	pad := strings.Repeat(" ", indent)
 	switch val.Kind() {
 	case value.KindSeq, value.KindIterable:
+		id, hasID := pprintIdentity(val.Raw())
+		if hasID {
+			for _, prev := range seen {
+				if prev == id {
+					return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, value.ErrRecursiveValue.Error())
+				}
+			}
+		}
+		if depth >= maxPprintDepth {
+			return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, value.ErrRecursionLimit.Error())
+		}
+		nextSeen := seen
+		if hasID {
+			nextSeen = append(seen[:len(seen):len(seen)], id)
+		}
 		items := val.Iter()
 		if len(items) == 0 {
-			return "[]"
+			return "[]", nil
 		}
 		var sb strings.Builder
 		sb.WriteString("[\n")
 		for _, item := range items {
+			formatted, err := pprintValue(item, indent+4, nextSeen, depth+1)
+			if err != nil {
+				return "", err
+			}
 			sb.WriteString(strings.Repeat(" ", indent+4))
-			sb.WriteString(pprintValue(item, indent+4))
+			sb.WriteString(formatted)
 			sb.WriteString(",\n")
 		}
 		sb.WriteString(pad)
 		sb.WriteString("]")
-		return sb.String()
+		return sb.String(), nil
 	case value.KindMap:
-		m, _ := val.AsValueMap()
+		id, hasID := pprintIdentity(val.Raw())
+		if hasID {
+			for _, prev := range seen {
+				if prev == id {
+					return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, value.ErrRecursiveValue.Error())
+				}
+			}
+		}
+		if depth >= maxPprintDepth {
+			return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, value.ErrRecursionLimit.Error())
+		}
+		nextSeen := seen
+		if hasID {
+			nextSeen = append(seen[:len(seen):len(seen)], id)
+		}
+		m, ok := val.AsValueMap()
+		if !ok {
+			return tryRepr(val)
+		}
 		if m.Len() == 0 {
-			return "{}"
+			return "{}", nil
 		}
 		var sb strings.Builder
 		sb.WriteString("{\n")
 		for k, v := range m.All() {
+			kRepr, err := tryRepr(k)
+			if err != nil {
+				return "", err
+			}
+			vRepr, err := pprintValue(v, indent+4, nextSeen, depth+1)
+			if err != nil {
+				return "", err
+			}
 			sb.WriteString(strings.Repeat(" ", indent+4))
-			sb.WriteString(fmt.Sprintf("%s: %s,", k.Repr(), pprintValue(v, indent+4)))
+			sb.WriteString(fmt.Sprintf("%s: %s,", kRepr, vRepr))
 			sb.WriteString("\n")
 		}
 		sb.WriteString(pad)
 		sb.WriteString("}")
-		return sb.String()
+		return sb.String(), nil
 	default:
-		return val.Repr()
+		return tryRepr(val)
 	}
 }
 
@@ -3956,7 +4112,15 @@ func FilterUrlencode(_ State, val value.Value, _ []value.Value, _ map[string]val
 			if v.IsNone() {
 				continue
 			}
-			parts = append(parts, urlencodeString(k.String())+"="+urlencodeString(v.String()))
+			ks, err := tryString(k)
+			if err != nil {
+				return value.Undefined(), err
+			}
+			vs, err := tryString(v)
+			if err != nil {
+				return value.Undefined(), err
+			}
+			parts = append(parts, urlencodeString(ks)+"="+urlencodeString(vs))
 		}
 		return value.FromString(strings.Join(parts, "&")), nil
 	}
@@ -3968,7 +4132,11 @@ func FilterUrlencode(_ State, val value.Value, _ []value.Value, _ map[string]val
 
 	s, ok := val.AsString()
 	if !ok {
-		s = val.String()
+		var err error
+		s, err = tryString(val)
+		if err != nil {
+			return value.Undefined(), err
+		}
 	}
 	return value.FromString(urlencodeString(s)), nil
 }

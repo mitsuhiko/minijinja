@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use serde::de::value::{MapDeserializer, SeqDeserializer};
 use serde::de::{
     self, Deserialize, DeserializeOwned, DeserializeSeed, Deserializer, EnumAccess,
@@ -5,8 +7,40 @@ use serde::de::{
 };
 use serde::forward_to_deserialize_any;
 
-use crate::value::{checked, ArgType, ObjectRepr, Serde, Value, ValueKind, ValueMap, ValueRepr};
+use crate::value::{
+    checked, ArgType, DynObject, ObjectRepr, Serde, Value, ValueKind, ValueMap, ValueRepr,
+    MAX_VALUE_DEPTH,
+};
 use crate::{Error, ErrorKind};
+
+thread_local! {
+    static DE_SEEN: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+struct DeObjectGuard;
+
+impl Drop for DeObjectGuard {
+    fn drop(&mut self) {
+        DE_SEEN.with(|seen| {
+            seen.borrow_mut().pop();
+        });
+    }
+}
+
+fn enter_de_object(obj: &DynObject) -> Result<DeObjectGuard, Error> {
+    let id = obj.identity();
+    DE_SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        if seen.contains(&id) {
+            Err(de::Error::custom("cannot deserialize recursive value"))
+        } else if seen.len() >= MAX_VALUE_DEPTH {
+            Err(de::Error::custom("recursion limit exceeded"))
+        } else {
+            seen.push(id);
+            Ok(DeObjectGuard)
+        }
+    })
+}
 
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 impl<'de> Deserialize<'de> for Value {
@@ -146,6 +180,7 @@ impl<'de> Deserializer<'de> for Value {
             ValueRepr::Object(o) => match o.repr() {
                 ObjectRepr::Plain => Err(de::Error::custom("cannot deserialize plain objects")),
                 ObjectRepr::Seq | ObjectRepr::Iterable => {
+                    let _guard = ok!(enter_de_object(&o));
                     let items: Vec<_> = match o.try_iter() {
                         Some(iter) => ok!(checked(iter).try_collect_vec()),
                         None => Vec::new(),
@@ -153,6 +188,7 @@ impl<'de> Deserializer<'de> for Value {
                     visitor.visit_seq(SeqDeserializer::new(items.into_iter()))
                 }
                 ObjectRepr::Map => {
+                    let _guard = ok!(enter_de_object(&o));
                     let pairs: Vec<_> = match o.try_iter_pairs() {
                         Some(iter) => ok!(checked(iter).try_collect_vec()),
                         None => Vec::new(),
@@ -176,8 +212,12 @@ impl<'de> Deserializer<'de> for Value {
         _variants: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Error> {
-        let (variant, value) = match self.kind() {
+        let (_guard, variant, value) = match self.kind() {
             ValueKind::Map => {
+                let guard = match self.as_object() {
+                    Some(obj) => Some(ok!(enter_de_object(obj))),
+                    None => None,
+                };
                 let mut iter = ok!(self.try_iter()).checked();
                 let variant = match iter.next() {
                     Some(v) => ok!(v),
@@ -195,9 +235,9 @@ impl<'de> Deserializer<'de> for Value {
                     ));
                 }
                 let val = self.get_item_opt(&variant);
-                (variant, val)
+                (guard, variant, val)
             }
-            ValueKind::String => (self, None),
+            ValueKind::String => (None, self, None),
             _ => {
                 return Err(de::Error::invalid_type(
                     value_to_unexpected(&self),
@@ -275,6 +315,7 @@ impl<'de> VariantAccess<'de> for VariantDeserializer {
     fn tuple_variant<V: Visitor<'de>>(self, _len: usize, visitor: V) -> Result<V::Value, Error> {
         match self.value.as_ref().and_then(|x| x.as_object()) {
             Some(obj) if matches!(obj.repr(), ObjectRepr::Seq) => {
+                let _guard = ok!(enter_de_object(obj));
                 let items: Vec<_> = match obj.try_iter() {
                     Some(iter) => ok!(checked(iter).try_collect_vec()),
                     None => Vec::new(),
@@ -296,14 +337,20 @@ impl<'de> VariantAccess<'de> for VariantDeserializer {
         visitor: V,
     ) -> Result<V::Value, Error> {
         match self.value.as_ref().map(|x| (x.kind(), x)) {
-            Some((ValueKind::Map, val)) => Deserializer::deserialize_any(
-                MapDeserializer::new(
-                    ok!(checked(ok!(val.try_iter())).try_collect_vec())
-                        .into_iter()
-                        .map(|ref k| (k.clone(), val.get_item(k).unwrap_or_default())),
-                ),
-                visitor,
-            ),
+            Some((ValueKind::Map, val)) => {
+                let _guard = match val.as_object() {
+                    Some(obj) => Some(ok!(enter_de_object(obj))),
+                    None => None,
+                };
+                Deserializer::deserialize_any(
+                    MapDeserializer::new(
+                        ok!(checked(ok!(val.try_iter())).try_collect_vec())
+                            .into_iter()
+                            .map(|ref k| (k.clone(), val.get_item(k).unwrap_or_default())),
+                    ),
+                    visitor,
+                )
+            }
             _ => Err(de::Error::invalid_type(
                 self.value
                     .as_ref()

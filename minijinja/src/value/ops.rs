@@ -822,6 +822,19 @@ pub fn string_concat(left: Value, right: &Value) -> Value {
     Value::from(format!("{left}{right}"))
 }
 
+pub(crate) fn try_string_concat(left: Value, right: &Value) -> Result<Value, Error> {
+    if let (Some(l), Some(r)) = (plain_str(&left), plain_str(right)) {
+        let mut rv = String::with_capacity(l.len() + r.len());
+        rv.push_str(l);
+        rv.push_str(r);
+        return Ok(concat_result(rv, &left, right));
+    }
+    let mut rv = String::new();
+    ok!(left.try_write_to(&mut rv));
+    ok!(right.try_write_to(&mut rv));
+    Ok(Value::from(rv))
+}
+
 /// Wraps the result of a concatenation, keeping it safe if both sides are.
 fn concat_result(rv: String, left: &Value, right: &Value) -> Value {
     if left.is_safe() && right.is_safe() {
@@ -1008,7 +1021,7 @@ pub fn contains(state: Option<&State>, container: &Value, value: &Value) -> Resu
         if let Some(s2) = value.as_str() {
             s.contains(s2)
         } else {
-            s.contains(&value.to_string())
+            s.contains(&ok!(value.try_to_string()))
         }
     } else if let ValueRepr::Object(ref obj) = container.0 {
         match obj.repr() {
