@@ -689,7 +689,7 @@ impl<'env> Executor<'env> {
                     let rv = charge_value!(if ops::needs_markup_concat(state, &b, &a) {
                         ctx_ok!(ops::markup_concat(state, &b, &a))
                     } else {
-                        ops::string_concat(b, &a)
+                        ctx_ok!(ops::try_string_concat(b, &a))
                     });
                     if formats_object {
                         ctx_ok!(state.charge_serialized(rv.as_str().map_or(0, |x| x.len())));

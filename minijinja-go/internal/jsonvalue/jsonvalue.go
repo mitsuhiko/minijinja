@@ -7,21 +7,62 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 
 	"github.com/mitsuhiko/minijinja/minijinja-go/v3/value"
 )
 
+const maxJSONDepth = 128
+
 // ErrUnsupportedKey is returned for map keys that cannot be JSON object
 // keys.  Like serde_json in Rust, strings, numbers and booleans are
 // supported keys.
 var ErrUnsupportedKey = errors.New("cannot serialize to JSON")
 
+// ErrRecursiveValue is returned when serializing a value that references itself.
+var ErrRecursiveValue = errors.New("cannot serialize recursive value")
+
+// ErrRecursionLimit is returned when serializing exceeds the maximum nesting depth.
+var ErrRecursionLimit = errors.New("recursion limit exceeded")
+
+type containerID struct {
+	typ    reflect.Type
+	ptr    uintptr
+	length int
+}
+
+func containerIdentity(v any) (containerID, bool) {
+	if v == nil {
+		return containerID{}, false
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Chan, reflect.UnsafePointer:
+		ptr := rv.Pointer()
+		if ptr == 0 {
+			return containerID{}, false
+		}
+		return containerID{typ: rv.Type(), ptr: ptr}, true
+	case reflect.Slice:
+		if rv.Len() == 0 {
+			return containerID{}, false
+		}
+		return containerID{typ: rv.Type(), ptr: rv.Pointer(), length: rv.Len()}, true
+	default:
+		return containerID{}, false
+	}
+}
+
 // ToNative converts a value into a Go value that encoding/json serializes
 // the same way the Rust implementation (serde_json) does.  Maps keep their
 // key order.
 func ToNative(v value.Value) (interface{}, error) {
+	return toNative(v, nil, 0)
+}
+
+func toNative(v value.Value, seen []containerID, depth int) (interface{}, error) {
 	switch v.Kind() {
 	case value.KindUndefined, value.KindNone:
 		return nil, nil
@@ -42,10 +83,25 @@ func ToNative(v value.Value) (interface{}, error) {
 		s, _ := v.AsString()
 		return s, nil
 	case value.KindSeq, value.KindIterable:
+		id, hasID := containerIdentity(v.Raw())
+		if hasID {
+			for _, prev := range seen {
+				if prev == id {
+					return nil, ErrRecursiveValue
+				}
+			}
+		}
+		if depth >= maxJSONDepth {
+			return nil, ErrRecursionLimit
+		}
+		nextSeen := seen
+		if hasID {
+			nextSeen = append(seen[:len(seen):len(seen)], id)
+		}
 		items := v.Iter()
 		result := make([]interface{}, len(items))
 		for i, item := range items {
-			native, err := ToNative(item)
+			native, err := toNative(item, nextSeen, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -53,35 +109,53 @@ func ToNative(v value.Value) (interface{}, error) {
 		}
 		return result, nil
 	}
-	m, ok := v.AsValueMap()
-	if !ok && v.Kind() == value.KindMap {
-		// map objects
-		m = value.NewMap()
-		for _, k := range v.Iter() {
-			m.Set(k, v.GetItem(k))
-		}
-		ok = true
-	}
-	if ok {
-		result := &object{
-			keys:   make([]string, 0, m.Len()),
-			values: make([]interface{}, 0, m.Len()),
-		}
-		for k, val := range m.All() {
-			key, err := objectKey(k)
-			if err != nil {
-				return nil, err
+	_, isMapGetter := v.Raw().(value.MapGetter)
+	if isMapGetter || v.Kind() == value.KindMap {
+		id, hasID := containerIdentity(v.Raw())
+		if hasID {
+			for _, prev := range seen {
+				if prev == id {
+					return nil, ErrRecursiveValue
+				}
 			}
-			native, err := ToNative(val)
-			if err != nil {
-				return nil, err
-			}
-			result.keys = append(result.keys, key)
-			result.values = append(result.values, native)
 		}
-		return result, nil
+		if depth >= maxJSONDepth {
+			return nil, ErrRecursionLimit
+		}
+		nextSeen := seen
+		if hasID {
+			nextSeen = append(seen[:len(seen):len(seen)], id)
+		}
+		m, ok := v.AsValueMap()
+		if !ok && v.Kind() == value.KindMap {
+			// map objects
+			m = value.NewMap()
+			for _, k := range v.Iter() {
+				m.Set(k, v.GetItem(k))
+			}
+			ok = true
+		}
+		if ok {
+			result := &object{
+				keys:   make([]string, 0, m.Len()),
+				values: make([]interface{}, 0, m.Len()),
+			}
+			for k, val := range m.All() {
+				key, err := objectKey(k)
+				if err != nil {
+					return nil, err
+				}
+				native, err := toNative(val, nextSeen, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				result.keys = append(result.keys, key)
+				result.values = append(result.values, native)
+			}
+			return result, nil
+		}
 	}
-	return v.String(), nil
+	return v.TryString()
 }
 
 // objectKey converts a map key into a JSON object key like serde_json.

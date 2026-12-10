@@ -2541,15 +2541,27 @@ func (s *State) formatValue(val value.Value, strictUndefined bool) (string, erro
 
 	switch {
 	case s.autoEscape.IsNone():
-		return val.String(), nil
+		str, err := val.TryString()
+		if err != nil {
+			return "", NewError(ErrInvalidOperation, err.Error())
+		}
+		return str, nil
 	case s.autoEscape.IsHTML():
-		return EscapeHTML(val.String()), nil
+		str, err := val.TryString()
+		if err != nil {
+			return "", NewError(ErrInvalidOperation, err.Error())
+		}
+		return EscapeHTML(str), nil
 	case s.autoEscape.IsJSON():
 		return formatJSONValue(val)
 	case s.autoEscape.IsCustom():
 		return "", NewError(ErrInvalidOperation, fmt.Sprintf("Default formatter does not know how to format to custom format '%s'", s.autoEscape.CustomName()))
 	default:
-		return val.String(), nil
+		str, err := val.TryString()
+		if err != nil {
+			return "", NewError(ErrInvalidOperation, err.Error())
+		}
+		return str, nil
 	}
 }
 
@@ -2849,7 +2861,10 @@ func (s *State) evalBinOp(op *parser.BinOp) (value.Value, error) {
 			}
 			return rv, s.chargeValue(rv)
 		}
-		rv := left.Concat(right)
+		rv, err := left.TryConcat(right)
+		if err != nil {
+			return value.Undefined(), wrapEvalError(NewError(ErrInvalidOperation, err.Error()), op.Span())
+		}
 		return rv, s.chargeValue(rv)
 	case parser.BinOpIn:
 		contains, err := s.contains(right, left)

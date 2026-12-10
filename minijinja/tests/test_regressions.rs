@@ -280,3 +280,323 @@ fn test_range_near_integer_limits() {
         "{err}"
     );
 }
+
+#[test]
+fn test_recursive_namespace_rendering_errors() {
+    let mut env = Environment::new();
+    #[cfg(feature = "debug")]
+    env.set_debug(true);
+
+    let cases = [
+        "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = [ns] %}{{ ns }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = {'x': ns} %}{{ ns }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = (ns,) %}{{ ns }}",
+        "{% set a = namespace(n=1) %}{% set b = namespace(n=2) %}{% set a.b = b %}{% set b.a = a %}{{ a }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = [ns]|reverse %}{{ ns }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = [ns] * 2 %}{{ ns }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = ns|chain({'b': 2}) %}{{ ns }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = [ns] + [1] %}{{ ns }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = [ns]|groupby('a') %}{{ ns }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|string }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|pprint }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|escape }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|upper }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ '%s'|format(ns) }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns ~ '' }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ [ns]|join }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns in 'abc' }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ 'abc'|trim(ns) }}",
+        "{% set ns = namespace(a=1) %}{% set ns.me = [ns][:] %}{{ ns }}",
+    ];
+
+    for source in cases {
+        let err = env.render_str(source, ()).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            minijinja::ErrorKind::InvalidOperation,
+            "{source}: {err}"
+        );
+        assert!(err.to_string().contains("recursive"), "{source}: {err}");
+        // Formatting the error (including DebugInfo) must not panic or overflow.
+        let _ = format!("{err:#}");
+        let _ = format!("{err:?}");
+    }
+
+    // HTML autoescaping path.
+    let err = env
+        .template_from_named_str(
+            "test.html",
+            "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns }}",
+        )
+        .unwrap()
+        .render(())
+        .unwrap_err();
+    assert_eq!(err.kind(), minijinja::ErrorKind::InvalidOperation);
+
+    #[cfg(feature = "json")]
+    {
+        let err = env
+            .render_str(
+                "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|tojson }}",
+                (),
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), minijinja::ErrorKind::InvalidOperation);
+
+        let err = env
+            .template_from_named_str(
+                "test.json",
+                "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns }}",
+            )
+            .unwrap()
+            .render(())
+            .unwrap_err();
+        assert_eq!(err.kind(), minijinja::ErrorKind::BadSerialization);
+    }
+
+    #[cfg(feature = "urlencode")]
+    {
+        let err = env
+            .render_str(
+                "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|urlencode }}",
+                (),
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), minijinja::ErrorKind::InvalidOperation);
+    }
+
+    #[cfg(feature = "fuel")]
+    {
+        let mut fueled = Environment::new();
+        fueled.set_fuel(Some(1_000_000));
+        let err = fueled
+            .render_str(
+                "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns }}",
+                (),
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), minijinja::ErrorKind::InvalidOperation);
+    }
+
+    // Deeply nested non-cyclic values fail cleanly at the depth limit.
+    let err = env
+        .render_str(
+            "{% set ns = namespace(v=1) %}{% for i in range(200) %}{% set ns.v = [ns.v] %}{% endfor %}{{ ns }}",
+            (),
+        )
+        .unwrap_err();
+    assert_eq!(err.kind(), minijinja::ErrorKind::InvalidOperation);
+    assert!(
+        err.to_string().contains("recursion limit exceeded"),
+        "{err}"
+    );
+}
+
+#[test]
+fn test_recursive_namespace_non_rendering_operations() {
+    let env = Environment::new();
+
+    // Accessing fields on a self-referencing namespace and rendering shared
+    // non-cyclic references both continue to work.
+    assert_eq!(
+        env.render_str(
+            "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns.me.a }}",
+            ()
+        )
+        .unwrap(),
+        "1"
+    );
+    assert_eq!(
+        env.render_str(
+            "{% set ns = namespace(a=1) %}{% set pair = [ns, ns] %}{{ pair }}",
+            ()
+        )
+        .unwrap(),
+        "[{'a': 1}, {'a': 1}]"
+    );
+
+    #[cfg(feature = "json")]
+    assert_eq!(
+        env.render_str(
+            "{% set ns = namespace(a=1) %}{% set pair = [ns, ns] %}{{ pair|tojson }}",
+            ()
+        )
+        .unwrap(),
+        r#"[{"a": 1}, {"a": 1}]"#
+    );
+
+    // Equality, ordering, map keys (Hash/Ord), and debug() must not overflow.
+    assert_eq!(
+        env.render_str(
+            "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns == ns }}",
+            ()
+        )
+        .unwrap(),
+        "True"
+    );
+    assert_eq!(
+        env.render_str(
+            "{% set a = namespace(x=1) %}{% set a.me = a %}{% set b = namespace(x=1) %}{% set b.me = b %}{{ a == b }}",
+            ()
+        )
+        .unwrap(),
+        "True"
+    );
+    assert_eq!(
+        env.render_str(
+            "{% set a = namespace(x=1) %}{% set a.me = a %}{% set b = namespace(x=2) %}{% set b.me = b %}{{ a == b }}|{{ a < b }}",
+            ()
+        )
+        .unwrap(),
+        "False|True"
+    );
+    assert_eq!(
+        env.render_str(
+            "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ {ns: 1}|length }}",
+            ()
+        )
+        .unwrap(),
+        "1"
+    );
+    let dbg_out = env
+        .render_str(
+            "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ debug(ns) }}",
+            (),
+        )
+        .unwrap();
+    assert!(dbg_out.contains("{...}"), "{dbg_out}");
+
+    let state_dbg_out = env
+        .render_str(
+            "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ debug() }}",
+            (),
+        )
+        .unwrap();
+    assert!(state_dbg_out.contains("{...}"), "{state_dbg_out}");
+
+    // Cyclic map keys in equality, ordering, dict construction, sort and unique.
+    assert_eq!(
+        env.render_str(
+            "{% set a = namespace(x=1) %}{% set a.me = {a: 1} %}\
+             {% set b = namespace(x=1) %}{% set b.me = {b: 1} %}\
+             {{ a == b }}|{{ {a: 1, b: 2}|length }}",
+            ()
+        )
+        .unwrap(),
+        "True|1"
+    );
+    assert_eq!(
+        env.render_str(
+            "{% set a = namespace(x=1) %}{% set b = namespace(x=2) %}\
+             {% set a.me = {a: 1, b: 2} %}{% set b.me = {a: 1, b: 2} %}\
+             {{ a < b }}|{{ [b, a]|sort|length }}|{{ [a, b]|unique|length }}",
+            ()
+        )
+        .unwrap(),
+        "True|2|2"
+    );
+
+    // Direct Value::to_string / Debug / serde::Serialize / Deserialize on a cyclic namespace.
+    let tmpl = env
+        .template_from_str("{% set ns = namespace(a=1) %}{% set ns.me = ns %}")
+        .unwrap();
+    let captured = tmpl.render_captured(()).unwrap();
+    let ns = captured.state().lookup("ns").unwrap();
+    assert_eq!(ns.to_string(), "{'a': 1, 'me': {...}}");
+    assert_eq!(format!("{ns:?}"), "{'a': 1, 'me': {...}}");
+
+    #[cfg(feature = "serde")]
+    {
+        use serde::Deserialize;
+        assert!(serde_json::to_string(&ns).is_err());
+        assert!(serde_json::Value::deserialize(&ns).is_err());
+
+        let mut env_serde = Environment::new();
+        env_serde.add_function(
+            "from_serde",
+            |v: minijinja::value::Serde<serde_json::Value>| v.0.to_string(),
+        );
+        let err = env_serde
+            .render_str(
+                "{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ from_serde(ns) }}",
+                (),
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), minijinja::ErrorKind::CannotDeserialize);
+    }
+}
+
+#[test]
+fn test_fallible_format_recovers_after_panic_and_swallowed_error() {
+    use minijinja::value::{Object, ObjectRepr, Value};
+    use std::fmt;
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct SwallowError(Value);
+
+    impl Object for SwallowError {
+        fn repr(self: &Arc<Self>) -> ObjectRepr {
+            ObjectRepr::Plain
+        }
+
+        fn render(self: &Arc<Self>, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            let _ = write!(f, "{}", self.0);
+            f.write_str("swallowed")
+        }
+    }
+
+    #[derive(Debug)]
+    struct PanicOnError(Value);
+
+    impl Object for PanicOnError {
+        fn repr(self: &Arc<Self>) -> ObjectRepr {
+            ObjectRepr::Plain
+        }
+
+        fn render(self: &Arc<Self>, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "{}", self.0).unwrap();
+            Ok(())
+        }
+    }
+
+    let env = Environment::new();
+    let tmpl = env
+        .template_from_str("{% set ns = namespace(a=1) %}{% set ns.me = ns %}")
+        .unwrap();
+    let captured = tmpl.render_captured(()).unwrap();
+    let cyclic = captured.state().lookup("ns").unwrap();
+
+    // Swallowed fmt::Error inside custom Object::render still reports recursion
+    // error and does not leave thread-local error state dirty.
+    let err = env
+        .render_str(
+            "{{ x }}",
+            context!(x => Value::from_object(SwallowError(cyclic.clone()))),
+        )
+        .unwrap_err();
+    assert_eq!(err.kind(), minijinja::ErrorKind::InvalidOperation);
+    assert_eq!(Value::from(vec![1, 2, 3]).to_string(), "[1, 2, 3]");
+    assert_eq!(env.render_str("{{ [1, 2, 3] }}", ()).unwrap(), "[1, 2, 3]");
+
+    // Panicking inside custom Object::render must also restore thread-local state.
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = env.render_str(
+            "{{ x }}",
+            context!(x => Value::from_object(PanicOnError(cyclic.clone()))),
+        );
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(Value::from(vec![1, 2, 3]).to_string(), "[1, 2, 3]");
+    assert_eq!(env.render_str("{{ [1, 2, 3] }}", ()).unwrap(), "[1, 2, 3]");
+
+    // Comparing ObjectRepr::Plain keys during fallible formatting (via MergeDict)
+    // must not panic even when a plain object references a cyclic value.
+    let d1 = Value::from_pairs([(Value::from_object(SwallowError(cyclic.clone())), 1)]);
+    let d2 = Value::from_pairs([(Value::from_object(SwallowError(cyclic)), 2)]);
+    let err = env
+        .render_str("{{ d1|chain(d2) }}", context!(d1, d2))
+        .unwrap_err();
+    assert_eq!(err.kind(), minijinja::ErrorKind::InvalidOperation);
+}

@@ -2391,6 +2391,191 @@ func TestNamespace(t *testing.T) {
 	}
 }
 
+func TestRecursiveNamespaceRenderingErrors(t *testing.T) {
+	env := NewEnvironment()
+	env.SetDebug(true)
+
+	cases := []string{
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = [ns] %}{{ ns }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = {'x': ns} %}{{ ns }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = (ns,) %}{{ ns }}`,
+		`{% set a = namespace(n=1) %}{% set b = namespace(n=2) %}{% set a.b = b %}{% set b.a = a %}{{ a }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = [ns]|reverse %}{{ ns }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = [ns] * 2 %}{{ ns }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|chain({'b': 2}) }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = [ns]|chain([1]) %}{{ ns }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = [ns] + [1] %}{{ ns }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = [ns]|groupby('a') %}{{ ns }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|string }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|pprint }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|tojson }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|escape }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|upper }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns|urlencode }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ '%s'|format(ns) }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns ~ '' }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ [ns]|join }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns in 'abc' }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ 'abc' is containing(ns) }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ 'abc'|trim(ns) }}`,
+		`{% set ns = namespace(a=1) %}{% set ns.me = [ns][:] %}{{ ns }}`,
+	}
+
+	for _, source := range cases {
+		tmpl, err := env.TemplateFromString(source)
+		if err != nil {
+			t.Fatalf("parse error for %s: %v", source, err)
+		}
+		_, err = tmpl.Render(nil)
+		if err == nil {
+			t.Fatalf("expected error for %s, got nil", source)
+		}
+		if !strings.Contains(err.Error(), "recursive") {
+			t.Errorf("expected recursive error for %s, got: %v", source, err)
+		}
+	}
+
+	// HTML and JSON autoescaping paths.
+	for _, name := range []string{"test.html", "test.json"} {
+		tmpl, err := env.TemplateFromNamedString(name, `{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns }}`)
+		if err != nil {
+			t.Fatalf("parse error for %s: %v", name, err)
+		}
+		if _, err := tmpl.Render(nil); err == nil {
+			t.Fatalf("expected error for %s, got nil", name)
+		}
+	}
+
+	// With fuel enabled.
+	fueled := NewEnvironment()
+	fuel := uint64(1_000_000)
+	fueled.SetFuel(&fuel)
+	tmpl, err := fueled.TemplateFromString(`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns }}`)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if _, err := tmpl.Render(nil); err == nil {
+		t.Fatal("expected error with fuel enabled, got nil")
+	}
+
+	// Deeply nested non-cyclic values fail cleanly at the depth limit.
+	deepTmpl, err := env.TemplateFromString(`{% set ns = namespace(v=1) %}{% for i in range(200) %}{% set ns.v = [ns.v] %}{% endfor %}{{ ns }}`)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	_, err = deepTmpl.Render(nil)
+	if err == nil || !strings.Contains(err.Error(), "recursion limit exceeded") {
+		t.Fatalf("expected recursion limit error, got: %v", err)
+	}
+}
+
+func TestRecursiveNamespaceNonRenderingOperations(t *testing.T) {
+	env := NewEnvironment()
+
+	cases := []struct {
+		source string
+		want   string
+	}{
+		{`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns.me.a }}`, "1"},
+		{`{% set ns = namespace(a=1) %}{% set pair = [ns, ns] %}{{ pair }}`, "[{'a': 1}, {'a': 1}]"},
+		{`{% set ns = namespace(a=1) %}{% set pair = [ns, ns] %}{{ pair|tojson }}`, `[{"a": 1}, {"a": 1}]`},
+		{`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ ns == ns }}`, "True"},
+		{`{% set a = namespace(x=1) %}{% set a.me = a %}{% set b = namespace(x=1) %}{% set b.me = b %}{{ a == b }}`, "True"},
+		{`{% set a = namespace(x=1) %}{% set a.me = a %}{% set b = namespace(x=2) %}{% set b.me = b %}{{ a == b }}|{{ a < b }}`, "False|True"},
+		{`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ {ns: 1}|length }}`, "1"},
+		{`{% set a = namespace(x=1) %}{% set a.me = {a: 1} %}{% set b = namespace(x=1) %}{% set b.me = {b: 1} %}{{ a == b }}|{{ {a: 1, b: 2}|length }}`, "True|1"},
+		{`{% set a = namespace(x=1) %}{% set b = namespace(x=2) %}{% set a.me = {a: 1, b: 2} %}{% set b.me = {a: 1, b: 2} %}{{ a < b }}|{{ [b, a]|sort|length }}|{{ [a, b]|unique|length }}`, "True|2|2"},
+	}
+
+	for _, tc := range cases {
+		tmpl, err := env.TemplateFromString(tc.source)
+		if err != nil {
+			t.Fatalf("parse error for %s: %v", tc.source, err)
+		}
+		got, err := tmpl.Render(nil)
+		if err != nil {
+			t.Fatalf("render error for %s: %v", tc.source, err)
+		}
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.source, got, tc.want)
+		}
+	}
+
+	dbgTmpl, err := env.TemplateFromString(`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ debug(ns) }}`)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	dbgOut, err := dbgTmpl.Render(nil)
+	if err != nil {
+		t.Fatalf("render error: %v", err)
+	}
+	if !strings.Contains(dbgOut, "{...}") {
+		t.Errorf("expected debug output to contain {...}, got %q", dbgOut)
+	}
+
+	stateDbgTmpl, err := env.TemplateFromString(`{% set ns = namespace(a=1) %}{% set ns.me = ns %}{{ debug() }}`)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	stateDbgOut, err := stateDbgTmpl.Render(nil)
+	if err != nil {
+		t.Fatalf("render error: %v", err)
+	}
+	if !strings.Contains(stateDbgOut, "{...}") {
+		t.Errorf("expected debug() output to contain {...}, got %q", stateDbgOut)
+	}
+
+	stateTmpl, err := env.TemplateFromString(`{% set ns = namespace(a=1) %}{% set ns.me = ns %}`)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	state, err := stateTmpl.EvalToState(nil)
+	if err != nil {
+		t.Fatalf("eval error: %v", err)
+	}
+	ns := state.Lookup("ns")
+	if got := ns.String(); got != "{'a': 1, 'me': {...}}" {
+		t.Errorf("ns.String() = %q, want %q", got, "{'a': 1, 'me': {...}}")
+	}
+	if got := ns.Repr(); got != "{'a': 1, 'me': {...}}" {
+		t.Errorf("ns.Repr() = %q, want %q", got, "{'a': 1, 'me': {...}}")
+	}
+	if _, err := ns.TryString(); err == nil {
+		t.Error("expected ns.TryString() to fail on cyclic namespace")
+	}
+
+	// Custom MapGetter + ObjectReprMap objects with custom String() keep their String().
+	custom := value.FromObject(&customMapStringer{data: map[string]value.Value{"a": value.FromInt(1)}})
+	if got, err := custom.TryString(); err != nil || got != "custom-map-string" {
+		t.Errorf("custom.TryString() = (%q, %v), want (%q, nil)", got, err, "custom-map-string")
+	}
+
+	// Non-comparable concrete Object types must not panic during identity checks.
+	nc1 := value.FromObject(nonComparableMapObj{data: map[string]value.Value{"a": value.FromInt(1)}})
+	nc2 := value.FromObject(nonComparableMapObj{data: map[string]value.Value{"a": value.FromInt(1)}})
+	if !nc1.Equal(nc2) {
+		t.Error("expected equal non-comparable objects to compare equal")
+	}
+}
+
+type customMapStringer struct {
+	data map[string]value.Value
+}
+
+func (c *customMapStringer) GetAttr(name string) value.Value { return c.data[name] }
+func (c *customMapStringer) ObjectRepr() value.ObjectRepr    { return value.ObjectReprMap }
+func (c *customMapStringer) Map() map[string]value.Value     { return c.data }
+func (c *customMapStringer) String() string                  { return "custom-map-string" }
+
+type nonComparableMapObj struct {
+	data map[string]value.Value
+}
+
+func (n nonComparableMapObj) GetAttr(name string) value.Value { return n.data[name] }
+func (n nonComparableMapObj) ObjectRepr() value.ObjectRepr    { return value.ObjectReprMap }
+func (n nonComparableMapObj) Map() map[string]value.Value     { return n.data }
+
 // --- Context Tests ---
 
 func TestRenderCtx(t *testing.T) {

@@ -208,7 +208,8 @@ let vec = Vec::<i32>::deserialize(value).unwrap();
 
 use core::str;
 #[cfg(feature = "serde")]
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::cmp::Ordering;
 #[cfg(feature = "serde")]
 use std::collections::BTreeMap;
@@ -228,6 +229,7 @@ pub use crate::value::argtypes::{
     from_args, ArgType, FunctionArgs, FunctionResult, Kwargs, Rest, StringInput, ValueOrKwargs,
 };
 pub use crate::value::merge_object::merge_maps;
+pub(crate) use crate::value::object::MAX_VALUE_DEPTH;
 pub use crate::value::object::{DynObject, Enumerator, Object, ObjectExt, ObjectRepr};
 
 #[derive(Debug)]
@@ -670,7 +672,7 @@ impl fmt::Debug for ValueRepr {
                 }
                 write!(f, "'")
             }
-            ValueRepr::Object(ref val) => val.render(f),
+            ValueRepr::Object(ref val) => val.render_guarded(f),
         }
     }
 }
@@ -703,6 +705,61 @@ impl Hash for Value {
     }
 }
 
+thread_local! {
+    static EQ_SEEN: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
+    static CMP_SEEN: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
+    #[cfg(feature = "serde")]
+    static SERDE_SEEN: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+struct EqGuard;
+
+impl Drop for EqGuard {
+    fn drop(&mut self) {
+        EQ_SEEN.with(|seen| {
+            seen.borrow_mut().pop();
+        });
+    }
+}
+
+struct CmpGuard;
+
+impl Drop for CmpGuard {
+    fn drop(&mut self) {
+        CMP_SEEN.with(|seen| {
+            seen.borrow_mut().pop();
+        });
+    }
+}
+
+#[cfg(feature = "serde")]
+struct SerdeObjectGuard;
+
+#[cfg(feature = "serde")]
+impl Drop for SerdeObjectGuard {
+    fn drop(&mut self) {
+        SERDE_SEEN.with(|seen| {
+            seen.borrow_mut().pop();
+        });
+    }
+}
+
+#[cfg(feature = "serde")]
+fn enter_serde_object(obj: &DynObject) -> Result<SerdeObjectGuard, &'static str> {
+    let id = obj.identity();
+    SERDE_SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        if seen.contains(&id) {
+            Err("cannot serialize recursive value")
+        } else if seen.len() >= MAX_VALUE_DEPTH {
+            Err("recursion limit exceeded")
+        } else {
+            seen.push(id);
+            Ok(SerdeObjectGuard)
+        }
+    })
+}
+
 /// Represents a dynamically typed value in the template engine.
 #[derive(Clone)]
 pub struct Value(pub(crate) ValueRepr);
@@ -728,7 +785,26 @@ impl PartialEq for Value {
                         }
                         if a.is_same_object(b) {
                             return true;
-                        } else if a.is_same_object_type(b) {
+                        }
+                        let pair = (a.identity(), b.identity());
+                        let state = EQ_SEEN.with(|seen| {
+                            let mut seen = seen.borrow_mut();
+                            if seen.iter().any(|&(x, y)| {
+                                (x == pair.0 && y == pair.1) || (x == pair.1 && y == pair.0)
+                            }) {
+                                Some(true)
+                            } else if seen.len() >= MAX_VALUE_DEPTH {
+                                Some(false)
+                            } else {
+                                seen.push(pair);
+                                None
+                            }
+                        });
+                        if let Some(rv) = state {
+                            return rv;
+                        }
+                        let _guard = EqGuard;
+                        if a.is_same_object_type(b) {
                             if let Some(rv) = a.custom_cmp(b) {
                                 return rv == Ordering::Equal;
                             }
@@ -776,7 +852,9 @@ impl PartialEq for Value {
                             }
                             // terrible fallback for plain objects
                             (ObjectRepr::Plain, ObjectRepr::Plain) => {
-                                a.to_string() == b.to_string()
+                                crate::value::object::with_infallible_format(|| {
+                                    a.to_string() == b.to_string()
+                                })
                             }
                             // should not happen
                             (_, _) => false,
@@ -936,6 +1014,23 @@ impl Ord for Value {
                     if a.is_same_object(b) {
                         Ordering::Equal
                     } else {
+                        let pair = (a.identity(), b.identity());
+                        let hit_limit = CMP_SEEN.with(|seen| {
+                            let mut seen = seen.borrow_mut();
+                            if seen.iter().any(|&(x, y)| {
+                                (x == pair.0 && y == pair.1) || (x == pair.1 && y == pair.0)
+                            }) || seen.len() >= MAX_VALUE_DEPTH
+                            {
+                                true
+                            } else {
+                                seen.push(pair);
+                                false
+                            }
+                        });
+                        if hit_limit {
+                            return Ordering::Equal;
+                        }
+                        let _guard = CmpGuard;
                         // if there is a custom comparison, run it.
                         if a.is_same_object_type(b) {
                             if let Some(rv) = a.custom_cmp(b) {
@@ -962,7 +1057,9 @@ impl Ord for Value {
                             },
                             // terrible fallback for plain objects
                             (ObjectRepr::Plain, ObjectRepr::Plain) => {
-                                a.to_string().cmp(&b.to_string())
+                                crate::value::object::with_infallible_format(|| {
+                                    a.to_string().cmp(&b.to_string())
+                                })
                             }
                             // should not happen
                             (_, _) => unreachable!(),
@@ -2002,6 +2099,41 @@ impl Value {
         Ok(rv)
     }
 
+    /// Formats this value into `out`, failing if a recursive or overly nested
+    /// container value is encountered.
+    pub(crate) fn try_write_to<W: fmt::Write + ?Sized>(&self, out: &mut W) -> Result<(), Error> {
+        if matches!(self.0, ValueRepr::Object(_)) {
+            crate::value::object::with_fallible_format(|| write!(out, "{self}"), || ())
+        } else {
+            write!(out, "{self}").map_err(Error::from)
+        }
+    }
+
+    /// Formats this value into a string, failing if a recursive or overly
+    /// nested container value is encountered.
+    pub(crate) fn try_to_string(&self) -> Result<String, Error> {
+        let mut rv = String::new();
+        ok!(self.try_write_to(&mut rv));
+        Ok(rv)
+    }
+
+    /// Pretty-prints this value using debug formatting, failing if a recursive
+    /// or overly nested container value is encountered.
+    #[cfg(feature = "builtins")]
+    pub(crate) fn try_debug_pretty_string(&self) -> Result<String, Error> {
+        use std::fmt::Write;
+        let mut rv = String::new();
+        if matches!(self.0, ValueRepr::Object(_)) {
+            ok!(crate::value::object::with_fallible_format(
+                || write!(&mut rv, "{self:#?}"),
+                || ()
+            ));
+        } else {
+            ok!(write!(&mut rv, "{self:#?}").map_err(Error::from));
+        }
+        Ok(rv)
+    }
+
     #[cfg(feature = "builtins")]
     pub(crate) fn get_path_or_default(&self, path: &str, default: &Value) -> Value {
         match self.get_path(path) {
@@ -2066,9 +2198,13 @@ impl serde::Serialize for Value {
             ValueRepr::SmallStr(ref s) => serializer.serialize_str(s.as_str()),
             ValueRepr::Bytes(ref b) => serializer.serialize_bytes(b),
             ValueRepr::Object(ref o) => match o.repr() {
-                ObjectRepr::Plain => serializer.serialize_str(&o.to_string()),
+                ObjectRepr::Plain => {
+                    let s = ok!(self.try_to_string().map_err(serde::ser::Error::custom));
+                    serializer.serialize_str(&s)
+                }
                 ObjectRepr::Seq | ObjectRepr::Iterable => {
                     use serde::ser::SerializeSeq;
+                    let _guard = ok!(enter_serde_object(o).map_err(serde::ser::Error::custom));
                     let mut seq = ok!(serializer.serialize_seq(o.enumerator_len()));
                     if let Some(iter) = o.try_iter() {
                         for item in checked(iter) {
@@ -2081,6 +2217,7 @@ impl serde::Serialize for Value {
                 }
                 ObjectRepr::Map => {
                     use serde::ser::SerializeMap;
+                    let _guard = ok!(enter_serde_object(o).map_err(serde::ser::Error::custom));
                     let mut map = ok!(serializer.serialize_map(None));
                     if let Some(iter) = o.try_iter_pairs() {
                         for pair in checked(iter) {

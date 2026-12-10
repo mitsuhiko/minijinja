@@ -103,7 +103,11 @@ func (m *Map) Set(key, val Value) {
 
 // Get returns the value of a key and whether the key exists.
 func (m *Map) Get(key Value) (Value, bool) {
-	if idx, ok := m.find(key); ok {
+	return m.getWith(key, nil, 0)
+}
+
+func (m *Map) getWith(key Value, seen []containerPair, depth int) (Value, bool) {
+	if idx, ok := m.findWith(key, seen, depth); ok {
 		return m.values[idx], true
 	}
 	return Undefined(), false
@@ -155,6 +159,10 @@ func (m *Map) Clone() *Map {
 }
 
 func (m *Map) find(key Value) (int, bool) {
+	return m.findWith(key, nil, 0)
+}
+
+func (m *Map) findWith(key Value, seen []containerPair, depth int) (int, bool) {
 	if m == nil {
 		return 0, false
 	}
@@ -163,7 +171,7 @@ func (m *Map) find(key Value) (int, bool) {
 		// Opaque keys (such as objects) can be equal to any sequence or
 		// map key, so they are compared with all keys.
 		for idx, k := range m.keys {
-			if k.Equal(key) {
+			if k.equalWith(key, seen, depth) {
 				return idx, true
 			}
 		}
@@ -176,7 +184,7 @@ func (m *Map) find(key Value) (int, bool) {
 	// maps can be equal to objects.
 	if mk.kind == mapKeyComposite {
 		for _, idx := range m.opaque {
-			if m.keys[idx].Equal(key) {
+			if m.keys[idx].equalWith(key, seen, depth) {
 				return idx, true
 			}
 		}
@@ -276,12 +284,30 @@ func floatMapKey(f float64) (mapKey, bool) {
 // with the same items are equal, but tuples are only equal to tuples, and
 // maps are equal if they have the same entries in any order.
 func encodeMapKey(buf []byte, v Value) ([]byte, bool) {
-	encodeItems := func(tag byte, items []Value) bool {
+	return encodeMapKeyWith(buf, v, nil, 0)
+}
+
+func encodeMapKeyWith(buf []byte, v Value, seen []containerID, depth int) ([]byte, bool) {
+	enter := func(raw any) ([]containerID, bool) {
+		if depth >= maxValueDepth {
+			return nil, false
+		}
+		if id, ok := containerIdentity(raw); ok {
+			for _, prev := range seen {
+				if prev == id {
+					return nil, false
+				}
+			}
+			return append(seen[:len(seen):len(seen)], id), true
+		}
+		return seen, true
+	}
+	encodeItems := func(tag byte, items []Value, nextSeen []containerID) bool {
 		buf = append(buf, tag)
 		buf = binary.AppendUvarint(buf, uint64(len(items)))
 		for _, item := range items {
 			var ok bool
-			if buf, ok = encodeMapKey(buf, item); !ok {
+			if buf, ok = encodeMapKeyWith(buf, item, nextSeen, depth+1); !ok {
 				return false
 			}
 		}
@@ -289,20 +315,36 @@ func encodeMapKey(buf []byte, v Value) ([]byte, bool) {
 	}
 	switch d := v.data.(type) {
 	case []Value:
-		return buf, encodeItems('l', d)
+		nextSeen, ok := enter(d)
+		if !ok {
+			return nil, false
+		}
+		return buf, encodeItems('l', d, nextSeen)
 	case *Iterator:
-		return buf, encodeItems('l', d.items)
+		nextSeen, ok := enter(d)
+		if !ok {
+			return nil, false
+		}
+		return buf, encodeItems('l', d.items, nextSeen)
 	case tupleValue:
-		return buf, encodeItems('t', d)
+		nextSeen, ok := enter(d)
+		if !ok {
+			return nil, false
+		}
+		return buf, encodeItems('t', d, nextSeen)
 	case map[string]Value, *Map:
+		nextSeen, ok := enter(v.data)
+		if !ok {
+			return nil, false
+		}
 		m, _ := v.AsValueMap()
 		entries := make([]string, 0, m.Len())
 		for i, k := range m.keys {
-			entry, ok := encodeMapKey(nil, k)
+			entry, ok := encodeMapKeyWith(nil, k, nextSeen, depth+1)
 			if !ok {
 				return nil, false
 			}
-			if entry, ok = encodeMapKey(entry, m.values[i]); !ok {
+			if entry, ok = encodeMapKeyWith(entry, m.values[i], nextSeen, depth+1); !ok {
 				return nil, false
 			}
 			entries = append(entries, string(entry))
@@ -357,18 +399,26 @@ func (m *Map) stringMap() map[string]Value {
 // sortPairs sorts key-value pairs by their keys like MiniJinja for Rust
 // orders values.
 func sortPairs(pairs [][2]Value) {
+	sortPairsWith(pairs, nil, 0)
+}
+
+func sortPairsWith(pairs [][2]Value, seen []containerPair, depth int) {
 	sort.SliceStable(pairs, func(i, j int) bool {
-		cmp, ok := pairs[i][0].Compare(pairs[j][0])
+		cmp, ok := pairs[i][0].compareWith(pairs[j][0], seen, depth)
 		return ok && cmp < 0
 	})
 }
 
 // sortedPairs returns the key-value pairs of the map sorted by key.
 func (m *Map) sortedPairs() [][2]Value {
+	return m.sortedPairsWith(nil, 0)
+}
+
+func (m *Map) sortedPairsWith(seen []containerPair, depth int) [][2]Value {
 	pairs := make([][2]Value, m.Len())
 	for i := range pairs {
 		pairs[i] = [2]Value{m.keys[i], m.values[i]}
 	}
-	sortPairs(pairs)
+	sortPairsWith(pairs, seen, depth)
 	return pairs
 }

@@ -854,7 +854,7 @@ mod builtins {
                 if let Some(string) = item.as_str() {
                     output.push_str(string);
                 } else {
-                    write!(output, "{item}").ok();
+                    ok!(item.try_write_to(&mut output));
                 }
             }
             Ok(output)
@@ -1737,7 +1737,7 @@ mod builtins {
         Ok(if value.kind() == ValueKind::String {
             value.clone()
         } else {
-            let rv = value.to_string();
+            let rv = ok!(value.try_to_string());
             if value.as_object().is_some() {
                 ok!(state.charge_serialized(rv.len()));
             }
@@ -2124,11 +2124,13 @@ mod builtins {
                 if !rv.is_empty() {
                     rv.push('&');
                 }
+                let k = ok!(k.try_to_string());
+                let v = ok!(v.try_to_string());
                 write!(
                     rv,
                     "{}={}",
-                    percent_encoding::utf8_percent_encode(&k.to_string(), SET),
-                    percent_encoding::utf8_percent_encode(&v.to_string(), SET)
+                    percent_encoding::utf8_percent_encode(&k, SET),
+                    percent_encoding::utf8_percent_encode(&v, SET)
                 )
                 .unwrap();
             }
@@ -2140,7 +2142,10 @@ mod builtins {
                 ValueRepr::String(..) | ValueRepr::SmallStr(_) => Ok(
                     percent_encoding::utf8_percent_encode(value.as_str().unwrap(), SET).to_string(),
                 ),
-                _ => Ok(percent_encoding::utf8_percent_encode(&value.to_string(), SET).to_string()),
+                _ => Ok(
+                    percent_encoding::utf8_percent_encode(&ok!(value.try_to_string()), SET)
+                        .to_string(),
+                ),
             }
         }
     }
@@ -2734,7 +2739,7 @@ mod builtins {
     }
 
     pub(crate) fn pprint_fueled(state: &State, value: &Value) -> Result<String, Error> {
-        let rv = pprint(value);
+        let rv = ok!(value.try_debug_pretty_string());
         ok!(state.charge_serialized(rv.len()));
         Ok(rv)
     }

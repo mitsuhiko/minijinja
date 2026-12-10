@@ -553,8 +553,17 @@ func boolToInt(b bool) int64 {
 	return 0
 }
 
+type containerPair struct {
+	a containerID
+	b containerID
+}
+
 // Equal returns true if two values are equal.
 func (v Value) Equal(other Value) bool {
+	return v.equalWith(other, nil, 0)
+}
+
+func (v Value) equalWith(other Value, seen []containerPair, depth int) bool {
 	// Undefined is only equal to undefined
 	if v.IsUndefined() || other.IsUndefined() {
 		return v.IsUndefined() && other.IsUndefined()
@@ -637,12 +646,31 @@ func (v Value) Equal(other Value) bool {
 		if v.IsTuple() != other.IsTuple() {
 			return false
 		}
+		id1, ok1 := containerIdentity(v.data)
+		id2, ok2 := containerIdentity(other.data)
+		if ok1 && ok2 {
+			if id1 == id2 {
+				return true
+			}
+			for _, pair := range seen {
+				if (pair.a == id1 && pair.b == id2) || (pair.a == id2 && pair.b == id1) {
+					return true
+				}
+			}
+		}
+		if depth >= maxValueDepth {
+			return false
+		}
+		nextSeen := seen
+		if ok1 && ok2 {
+			nextSeen = append(seen[:len(seen):len(seen)], containerPair{a: id1, b: id2})
+		}
 		seq1, seq2 := v.Iter(), other.Iter()
 		if len(seq1) != len(seq2) {
 			return false
 		}
 		for i := range seq1 {
-			if !seq1[i].Equal(seq2[i]) {
+			if !seq1[i].equalWith(seq2[i], nextSeen, depth+1) {
 				return false
 			}
 		}
@@ -652,30 +680,70 @@ func (v Value) Equal(other Value) bool {
 	// Map comparison
 	if m1, ok := v.data.(map[string]Value); ok {
 		if m2, ok := other.data.(map[string]Value); ok {
+			id1, ok1 := containerIdentity(m1)
+			id2, ok2 := containerIdentity(m2)
+			if ok1 && ok2 {
+				if id1 == id2 {
+					return true
+				}
+				for _, pair := range seen {
+					if (pair.a == id1 && pair.b == id2) || (pair.a == id2 && pair.b == id1) {
+						return true
+					}
+				}
+			}
+			if depth >= maxValueDepth {
+				return false
+			}
+			nextSeen := seen
+			if ok1 && ok2 {
+				nextSeen = append(seen[:len(seen):len(seen)], containerPair{a: id1, b: id2})
+			}
 			if len(m1) != len(m2) {
 				return false
 			}
 			for k, val1 := range m1 {
-				if val2, exists := m2[k]; !exists || !val1.Equal(val2) {
+				if val2, exists := m2[k]; !exists || !val1.equalWith(val2, nextSeen, depth+1) {
 					return false
 				}
 			}
 			return true
 		}
 	}
-	if m1, ok := v.AsValueMap(); ok {
-		if m2, ok := other.AsValueMap(); ok {
-			if m1.Len() != m2.Len() {
-				return false
+	if isMapLike(v) && isMapLike(other) {
+		id1, ok1 := containerIdentity(v.data)
+		id2, ok2 := containerIdentity(other.data)
+		if ok1 && ok2 {
+			if id1 == id2 {
+				return true
 			}
-			for k, val1 := range m1.All() {
-				if val2, exists := m2.Get(k); !exists || !val1.Equal(val2) {
-					return false
+			for _, pair := range seen {
+				if (pair.a == id1 && pair.b == id2) || (pair.a == id2 && pair.b == id1) {
+					return true
 				}
 			}
-			return true
 		}
-		return false
+		if depth >= maxValueDepth {
+			return false
+		}
+		nextSeen := seen
+		if ok1 && ok2 {
+			nextSeen = append(seen[:len(seen):len(seen)], containerPair{a: id1, b: id2})
+		}
+		if m1, ok := v.AsValueMap(); ok {
+			if m2, ok := other.AsValueMap(); ok {
+				if m1.Len() != m2.Len() {
+					return false
+				}
+				for k, val1 := range m1.All() {
+					if val2, exists := m2.getWith(k, nextSeen, depth+1); !exists || !val1.equalWith(val2, nextSeen, depth+1) {
+						return false
+					}
+				}
+				return true
+			}
+			return false
+		}
 	}
 
 	return false
@@ -685,11 +753,15 @@ func (v Value) Equal(other Value) bool {
 // Unlike Equal, Compare uses kind ordering first (like Rust's Ord), except
 // that bools compare with numbers by value.
 func (v Value) Compare(other Value) (int, bool) {
+	return v.compareWith(other, nil, 0)
+}
+
+func (v Value) compareWith(other Value, seen []containerPair, depth int) (int, bool) {
 	if b, ok := v.data.(bool); ok && other.Kind() == KindNumber {
-		return FromInt(boolToInt(b)).Compare(other)
+		return FromInt(boolToInt(b)).compareWith(other, seen, depth)
 	}
 	if b, ok := other.data.(bool); ok && v.Kind() == KindNumber {
-		return v.Compare(FromInt(boolToInt(b)))
+		return v.compareWith(FromInt(boolToInt(b)), seen, depth)
 	}
 
 	// Compare by kind first (like Rust)
@@ -790,12 +862,31 @@ func (v Value) Compare(other Value) (int, bool) {
 				}
 				return -1, true
 			}
+			id1, ok1 := containerIdentity(v.data)
+			id2, ok2 := containerIdentity(other.data)
+			if ok1 && ok2 {
+				if id1 == id2 {
+					return 0, true
+				}
+				for _, pair := range seen {
+					if (pair.a == id1 && pair.b == id2) || (pair.a == id2 && pair.b == id1) {
+						return 0, true
+					}
+				}
+			}
+			if depth >= maxValueDepth {
+				return 0, true
+			}
+			nextSeen := seen
+			if ok1 && ok2 {
+				nextSeen = append(seen[:len(seen):len(seen)], containerPair{a: id1, b: id2})
+			}
 			minLen := len(seq1)
 			if len(seq2) < minLen {
 				minLen = len(seq2)
 			}
 			for i := 0; i < minLen; i++ {
-				if cmp, ok := seq1[i].Compare(seq2[i]); ok && cmp != 0 {
+				if cmp, ok := seq1[i].compareWith(seq2[i], nextSeen, depth+1); ok && cmp != 0 {
 					return cmp, true
 				}
 			}
@@ -820,9 +911,30 @@ func (v Value) Compare(other Value) (int, bool) {
 
 	// Map comparison.  Like in Rust, the (key, value) pairs are compared in
 	// key order.
-	if m1, ok := v.AsValueMap(); ok {
-		if m2, ok := other.AsValueMap(); ok {
-			return compareMaps(m1, m2), true
+	if isMapLike(v) && isMapLike(other) {
+		id1, ok1 := containerIdentity(v.data)
+		id2, ok2 := containerIdentity(other.data)
+		if ok1 && ok2 {
+			if id1 == id2 {
+				return 0, true
+			}
+			for _, pair := range seen {
+				if (pair.a == id1 && pair.b == id2) || (pair.a == id2 && pair.b == id1) {
+					return 0, true
+				}
+			}
+		}
+		if depth >= maxValueDepth {
+			return 0, true
+		}
+		nextSeen := seen
+		if ok1 && ok2 {
+			nextSeen = append(seen[:len(seen):len(seen)], containerPair{a: id1, b: id2})
+		}
+		if m1, ok := v.AsValueMap(); ok {
+			if m2, ok := other.AsValueMap(); ok {
+				return compareMaps(m1, m2, nextSeen, depth+1), true
+			}
 		}
 	}
 
@@ -831,14 +943,14 @@ func (v Value) Compare(other Value) (int, bool) {
 
 // compareMaps compares two maps by their (key, value) pairs in key order.
 // Keys are ordered as values, so {9: 1} < {10: 1}.
-func compareMaps(m1, m2 *Map) int {
-	pairs1 := m1.sortedPairs()
-	pairs2 := m2.sortedPairs()
+func compareMaps(m1, m2 *Map, seen []containerPair, depth int) int {
+	pairs1 := m1.sortedPairsWith(seen, depth)
+	pairs2 := m2.sortedPairsWith(seen, depth)
 	for i := 0; i < len(pairs1) && i < len(pairs2); i++ {
-		if cmp, ok := pairs1[i][0].Compare(pairs2[i][0]); ok && cmp != 0 {
+		if cmp, ok := pairs1[i][0].compareWith(pairs2[i][0], seen, depth); ok && cmp != 0 {
 			return cmp
 		}
-		if cmp, ok := pairs1[i][1].Compare(pairs2[i][1]); ok && cmp != 0 {
+		if cmp, ok := pairs1[i][1].compareWith(pairs2[i][1], seen, depth); ok && cmp != 0 {
 			return cmp
 		}
 	}
@@ -902,6 +1014,14 @@ func isSeqOrIterable(v Value) bool {
 	return kind == KindSeq || kind == KindIterable
 }
 
+func isMapLike(v Value) bool {
+	if v.Kind() == KindMap {
+		return true
+	}
+	_, ok := v.data.(MapGetter)
+	return ok
+}
+
 // Concat performs the tilde (~) string concatenation.
 //
 // This does not escape anything, so the result is only safe if both values
@@ -914,4 +1034,21 @@ func (v Value) Concat(other Value) Value {
 		return FromSafeString(s1 + s2)
 	}
 	return FromString(s1 + s2)
+}
+
+// TryConcat performs the tilde (~) string concatenation, returning an error
+// if formatting either value encounters a recursive or overly nested container.
+func (v Value) TryConcat(other Value) (Value, error) {
+	s1, err := v.TryString()
+	if err != nil {
+		return Undefined(), err
+	}
+	s2, err := other.TryString()
+	if err != nil {
+		return Undefined(), err
+	}
+	if v.IsSafe() && other.IsSafe() {
+		return FromSafeString(s1 + s2), nil
+	}
+	return FromString(s1 + s2), nil
 }

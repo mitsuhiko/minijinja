@@ -9,7 +9,7 @@
 //! `speedups` feature `zmij` and `itoa` are used to format numbers, without
 //! it a fallback based on the standard library produces the same text.
 use crate::error::{Error, ErrorKind};
-use crate::value::{checked, ObjectRepr, Value, ValueRepr};
+use crate::value::{checked, ObjectRepr, Value, ValueRepr, MAX_VALUE_DEPTH};
 
 /// The layout of the generated JSON.
 #[derive(Copy, Clone, Debug)]
@@ -34,6 +34,7 @@ pub(crate) fn to_json(value: &Value, style: JsonStyle, html_safe: bool) -> Resul
         style,
         html_safe,
         depth: 0,
+        seen: Vec::new(),
     };
     ok!(writer.write_value(value));
     Ok(writer.out)
@@ -44,9 +45,28 @@ struct JsonWriter {
     style: JsonStyle,
     html_safe: bool,
     depth: usize,
+    seen: Vec<usize>,
 }
 
 impl JsonWriter {
+    fn enter_object(&mut self, obj: &crate::value::DynObject) -> Result<(), Error> {
+        let id = obj.identity();
+        if self.seen.contains(&id) {
+            return Err(Error::new(
+                ErrorKind::BadSerialization,
+                "cannot serialize recursive value",
+            ));
+        }
+        if self.depth >= MAX_VALUE_DEPTH {
+            return Err(Error::new(
+                ErrorKind::BadSerialization,
+                "recursion limit exceeded",
+            ));
+        }
+        self.seen.push(id);
+        Ok(())
+    }
+
     fn write_value(&mut self, value: &Value) -> Result<(), Error> {
         match value.0 {
             ValueRepr::None | ValueRepr::Undefined(..) => self.out.push_str("null"),
@@ -74,8 +94,15 @@ impl JsonWriter {
                 self.end_container(']', b.is_empty());
             }
             ValueRepr::Object(ref obj) => match obj.repr() {
-                ObjectRepr::Plain => self.write_str(&obj.to_string()),
+                ObjectRepr::Plain => {
+                    let s = ok!(value.try_to_string().map_err(|err| {
+                        Error::new(ErrorKind::BadSerialization, "cannot serialize value")
+                            .with_source(err)
+                    }));
+                    self.write_str(&s);
+                }
                 ObjectRepr::Seq | ObjectRepr::Iterable => {
+                    ok!(self.enter_object(obj));
                     self.begin_container('[');
                     let mut empty = true;
                     if let Some(iter) = obj.try_iter() {
@@ -87,8 +114,10 @@ impl JsonWriter {
                         }
                     }
                     self.end_container(']', empty);
+                    self.seen.pop();
                 }
                 ObjectRepr::Map => {
+                    ok!(self.enter_object(obj));
                     self.begin_container('{');
                     let mut empty = true;
                     if let Some(iter) = obj.try_iter_pairs() {
@@ -105,6 +134,7 @@ impl JsonWriter {
                         }
                     }
                     self.end_container('}', empty);
+                    self.seen.pop();
                 }
             },
         }
@@ -118,7 +148,11 @@ impl JsonWriter {
             ValueRepr::String(ref s, _) => self.write_str(s),
             ValueRepr::SmallStr(ref s) => self.write_str(s.as_str()),
             ValueRepr::Object(ref obj) if matches!(obj.repr(), ObjectRepr::Plain) => {
-                self.write_str(&obj.to_string())
+                let s = ok!(key.try_to_string().map_err(|err| {
+                    Error::new(ErrorKind::BadSerialization, "cannot serialize JSON key")
+                        .with_source(err)
+                }));
+                self.write_str(&s);
             }
             ValueRepr::Invalid(ref err) => return Err(err.internal_clone()),
             ValueRepr::Bool(_)
