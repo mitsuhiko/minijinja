@@ -280,3 +280,56 @@ fn test_range_near_integer_limits() {
         "{err}"
     );
 }
+
+/// Issue #1075: a long flat chain of binary operators used to overflow the
+/// stack (process abort) while compiling, before any rendering happened.
+///
+/// The chain is compiled on a thread with a deliberately small stack so
+/// that the pre-fix recursion aborts quickly (and the failure stays
+/// visible as a crashing test binary) instead of needing a huge template
+/// to overflow the default main-thread stack.  Post-fix the chain is
+/// compiled iteratively and renders normally.
+#[test]
+fn test_long_binary_chain_does_not_overflow() {
+    fn run() {
+        let env = Environment::new();
+        // Constant chain: exercises the iterative constant-folding path.
+        let mut src = String::from("{{ 1");
+        for _ in 0..30_000 {
+            src.push_str(" + 1");
+        }
+        src.push_str(" }}");
+        assert_eq!(env.render_str(&src, ()).unwrap(), "30001");
+
+        // Variable chain: exercises the iterative codegen path.
+        let mut src = String::from("{{ x");
+        for _ in 0..30_000 {
+            src.push_str(" + 1");
+        }
+        src.push_str(" }}");
+        let rendered = env.render_str(&src, context! { x => 1 }).unwrap();
+        assert_eq!(rendered, "30001");
+
+        // Undeclared-variable analysis walks the same left-deep tree.
+        let tmpl = env.template_from_str(&src).unwrap();
+        let undeclared = tmpl.undeclared_variables(false);
+        assert_eq!(undeclared.len(), 1);
+        assert!(undeclared.contains(&"x".to_string()));
+
+        // Short-circuit chains keep their dedicated handling and must
+        // still evaluate correctly over a long chain.
+        let mut src = String::from("{{ true");
+        for _ in 0..2_000 {
+            src.push_str(" and true");
+        }
+        src.push_str(" }}");
+        assert_eq!(env.render_str(&src, ()).unwrap(), "True");
+    }
+
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(run)
+        .expect("failed to spawn test thread")
+        .join()
+        .expect("long binary chain overflowed the stack");
+}

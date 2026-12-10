@@ -47,6 +47,30 @@ fn compare_op(op: ast::CompareOpKind) -> CompareOp {
     }
 }
 
+/// Maps a (non-short-circuiting) binary operator to its instruction.
+fn bin_op_instruction(op: ast::BinOpKind) -> Instruction<'static> {
+    // The returned instruction carries no template string, so any
+    // lifetime works; callers only ever pass non-short-circuiting ops.
+    match op {
+        ast::BinOpKind::Eq => Instruction::Eq,
+        ast::BinOpKind::Ne => Instruction::Ne,
+        ast::BinOpKind::Lt => Instruction::Lt,
+        ast::BinOpKind::Lte => Instruction::Lte,
+        ast::BinOpKind::Gt => Instruction::Gt,
+        ast::BinOpKind::Gte => Instruction::Gte,
+        ast::BinOpKind::Add => Instruction::Add,
+        ast::BinOpKind::Sub => Instruction::Sub,
+        ast::BinOpKind::Mul => Instruction::Mul,
+        ast::BinOpKind::Div => Instruction::Div,
+        ast::BinOpKind::FloorDiv => Instruction::IntDiv,
+        ast::BinOpKind::Rem => Instruction::Rem,
+        ast::BinOpKind::Pow => Instruction::Pow,
+        ast::BinOpKind::Concat => Instruction::StringConcat,
+        ast::BinOpKind::In => Instruction::In,
+        ast::BinOpKind::ScAnd | ast::BinOpKind::ScOr => unreachable!(),
+    }
+}
+
 /// Represents an open block of code with unresolved jumps or exit cleanup.
 enum PendingBlock {
     Branch {
@@ -1055,6 +1079,49 @@ impl<'source> CodeGenerator<'source> {
     }
 
     fn compile_bin_op(&mut self, c: &ast::Spanned<ast::BinOp<'source>>) {
+        // A long flat chain of operators (`1 + 1 + 1 + ...`) parses into a
+        // left-deep tree.  Compile the left spine iteratively so that
+        // compiling such a chain does not recurse once per operator and
+        // overflow the stack.  Short-circuiting operators are handled by
+        // the recursive path, as they carry jump targets that must be
+        // resolved against the surrounding pending block stack.
+        if matches!(c.op, ast::BinOpKind::ScAnd | ast::BinOpKind::ScOr) {
+            self.compile_bin_op_node(c);
+            return;
+        }
+        let mut spine: Vec<&ast::Spanned<ast::BinOp<'source>>> = Vec::new();
+        let mut node = c;
+        loop {
+            spine.push(node);
+            match &node.left {
+                ast::Expr::BinOp(left)
+                    if !matches!(left.op, ast::BinOpKind::ScAnd | ast::BinOpKind::ScOr) =>
+                {
+                    node = left;
+                }
+                _ => break,
+            }
+        }
+        // The deepest node's left operand is not itself a (non-short-
+        // circuit) binary op; compile it first, then unwind the spine,
+        // emitting each right operand and operator in order.
+        let base = spine.pop().unwrap();
+        self.push_span(base.span());
+        self.compile_expr(&base.left);
+        self.compile_expr(&base.right);
+        let instr = bin_op_instruction(base.op);
+        self.add(instr);
+        self.pop_span();
+        while let Some(c) = spine.pop() {
+            self.push_span(c.span());
+            self.compile_expr(&c.right);
+            let instr = bin_op_instruction(c.op);
+            self.add(instr);
+            self.pop_span();
+        }
+    }
+
+    fn compile_bin_op_node(&mut self, c: &ast::Spanned<ast::BinOp<'source>>) {
         self.push_span(c.span());
         let instr = match c.op {
             ast::BinOpKind::Eq => Instruction::Eq,

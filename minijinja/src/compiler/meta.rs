@@ -118,8 +118,28 @@ fn tracker_visit_expr<'a>(expr: &ast::Expr<'a>, state: &mut AssignmentTracker<'a
         ast::Expr::Const(_) => {}
         ast::Expr::UnaryOp(expr) => tracker_visit_expr(&expr.expr, state),
         ast::Expr::BinOp(expr) => {
-            tracker_visit_expr(&expr.left, state);
-            tracker_visit_expr(&expr.right, state);
+            // Walk the left spine iteratively: a long flat chain of
+            // operators parses into a left-deep tree, and visiting it
+            // recursively would overflow the stack.  Right operands are
+            // collected shallowest-first and visited after the spine base
+            // (which preserves source order).
+            let mut rights: Vec<&ast::Expr<'a>> = Vec::new();
+            let mut current = expr;
+            loop {
+                rights.push(&current.right);
+                match &current.left {
+                    ast::Expr::BinOp(left) => {
+                        current = left;
+                    }
+                    base => {
+                        tracker_visit_expr(base, state);
+                        break;
+                    }
+                }
+            }
+            for right in rights.iter().rev() {
+                tracker_visit_expr(right, state);
+            }
         }
         ast::Expr::Compare(expr) => {
             tracker_visit_expr(&expr.expr, state);

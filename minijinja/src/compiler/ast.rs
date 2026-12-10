@@ -13,11 +13,13 @@ use crate::value::{ops, value_map_with_capacity, Value};
 /// latter is useful to ensure that enum variants do not cause the enum
 /// to become too large.
 #[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
-pub struct Spanned<T> {
+#[allow(private_bounds)]
+pub struct Spanned<T: DetachChildren = Expr<'static>> {
     inner: Box<(T, Span)>,
 }
 
-impl<T> Spanned<T> {
+#[allow(private_bounds)]
+impl<T: DetachChildren> Spanned<T> {
     /// Creates a new spanned node.
     pub fn new(node: T, span: Span) -> Spanned<T> {
         Spanned {
@@ -31,7 +33,7 @@ impl<T> Spanned<T> {
     }
 }
 
-impl<T> Deref for Spanned<T> {
+impl<T: DetachChildren> Deref for Spanned<T> {
     type Target = T;
 
     fn deref(&self) -> &Self::Target {
@@ -39,11 +41,603 @@ impl<T> Deref for Spanned<T> {
     }
 }
 
+impl<T: DetachChildren> std::ops::DerefMut for Spanned<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner.0
+    }
+}
+
 #[cfg(feature = "internal_debug")]
-impl<T: fmt::Debug> fmt::Debug for Spanned<T> {
+impl<T: fmt::Debug + DetachChildren> fmt::Debug for Spanned<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         ok!(fmt::Debug::fmt(&self.inner.0, f));
         write!(f, "{:?}", self.inner.1)
+    }
+}
+
+/// Implemented for AST node payloads that can contain nested nodes.
+///
+/// Used by the iterative `Drop` impl on [`Spanned`] to detach children
+/// into a worklist instead of dropping them recursively.
+pub(crate) trait DetachChildren {
+    type Item: DetachItemTrait;
+    /// Moves every child node out of `self`, replacing it with a
+    /// placeholder, and appends them to `worklist`.
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>);
+}
+
+/// A node that can appear in a detach worklist.
+pub(crate) enum DetachItem<'a> {
+    Expr(Expr<'a>),
+    Stmt(Stmt<'a>),
+}
+
+/// A worklist item that can detach its own children into the worklist.
+pub(crate) trait DetachItemTrait {
+    /// Detaches this item's children into `worklist`, leaving only
+    /// placeholders behind so the item itself drops shallowly.
+    fn detach(&mut self, worklist: &mut Vec<Self>)
+    where
+        Self: Sized;
+}
+
+impl<'a> DetachItemTrait for DetachItem<'a> {
+    fn detach(&mut self, worklist: &mut Vec<Self>) {
+        match self {
+            DetachItem::Expr(expr) => expr.detach_children(worklist),
+            DetachItem::Stmt(stmt) => stmt.detach_children(worklist),
+        }
+    }
+}
+
+fn placeholder_expr<'x>() -> Expr<'x> {
+    Expr::Const(Spanned::new(
+        Const {
+            value: Value::from(()),
+        },
+        Span::default(),
+    ))
+}
+
+fn placeholder_stmt<'x>() -> Stmt<'x> {
+    Stmt::EmitRaw(Spanned::new(EmitRaw { raw: "" }, Span::default()))
+}
+
+fn take_expr<'x>(slot: &mut Expr<'x>) -> Expr<'x> {
+    std::mem::replace(slot, placeholder_expr())
+}
+
+fn detach_expr_into<'x>(slot: &mut Expr<'x>, worklist: &mut Vec<DetachItem<'x>>) {
+    let taken = take_expr(slot);
+    worklist.push(DetachItem::Expr(taken));
+}
+
+fn detach_stmts_into<'x>(stmts: &mut [Stmt<'x>], worklist: &mut Vec<DetachItem<'x>>) {
+    for stmt in stmts.iter_mut() {
+        let taken = std::mem::replace(stmt, placeholder_stmt());
+        worklist.push(DetachItem::Stmt(taken));
+    }
+}
+
+fn detach_call_arg<'x>(arg: &mut CallArg<'x>, worklist: &mut Vec<DetachItem<'x>>) {
+    let expr = match arg {
+        CallArg::Pos(e) | CallArg::PosSplat(e) | CallArg::KwargSplat(e) => e,
+        CallArg::Kwarg(_, e) => e,
+    };
+    detach_expr_into(expr, worklist);
+}
+
+fn detach_call_into<'x>(call: &mut Spanned<Call<'x>>, worklist: &mut Vec<DetachItem<'x>>) {
+    detach_expr_into(&mut call.expr, worklist);
+    for arg in call.args.iter_mut() {
+        detach_call_arg(arg, worklist);
+    }
+}
+
+fn detach_expr_children<'x>(expr: &mut Expr<'x>, worklist: &mut Vec<DetachItem<'x>>) {
+    match expr {
+        Expr::Var(_) | Expr::Const(_) => {}
+        Expr::Slice(s) => {
+            if let Some(start) = s.start.take() {
+                worklist.push(DetachItem::Expr(start));
+            }
+            if let Some(stop) = s.stop.take() {
+                worklist.push(DetachItem::Expr(stop));
+            }
+            if let Some(step) = s.step.take() {
+                worklist.push(DetachItem::Expr(step));
+            }
+            detach_expr_into(&mut s.expr, worklist);
+        }
+        Expr::UnaryOp(c) => detach_expr_into(&mut c.expr, worklist),
+        Expr::BinOp(c) => {
+            detach_expr_into(&mut c.right, worklist);
+            detach_expr_into(&mut c.left, worklist);
+        }
+        Expr::Compare(c) => {
+            for op in c.ops.iter_mut() {
+                detach_expr_into(&mut op.expr, worklist);
+            }
+            detach_expr_into(&mut c.expr, worklist);
+        }
+        Expr::IfExpr(i) => {
+            if let Some(false_expr) = i.false_expr.take() {
+                worklist.push(DetachItem::Expr(false_expr));
+            }
+            detach_expr_into(&mut i.true_expr, worklist);
+            detach_expr_into(&mut i.test_expr, worklist);
+        }
+        Expr::Filter(f) => {
+            if let Some(inner) = f.expr.take() {
+                worklist.push(DetachItem::Expr(inner));
+            }
+            for arg in f.args.iter_mut() {
+                detach_call_arg(arg, worklist);
+            }
+        }
+        Expr::Test(t) => {
+            detach_expr_into(&mut t.expr, worklist);
+            for arg in t.args.iter_mut() {
+                detach_call_arg(arg, worklist);
+            }
+        }
+        Expr::GetAttr(g) => detach_expr_into(&mut g.expr, worklist),
+        Expr::GetItem(g) => {
+            detach_expr_into(&mut g.subscript_expr, worklist);
+            detach_expr_into(&mut g.expr, worklist);
+        }
+        Expr::Call(c) => detach_call_into(c, worklist),
+        Expr::List(l) => {
+            for item in l.items.iter_mut() {
+                detach_expr_into(item, worklist);
+            }
+        }
+        Expr::Tuple(t) => {
+            for item in t.items.iter_mut() {
+                detach_expr_into(item, worklist);
+            }
+        }
+        Expr::Map(m) => {
+            for key in m.keys.iter_mut() {
+                detach_expr_into(key, worklist);
+            }
+            for value in m.values.iter_mut() {
+                detach_expr_into(value, worklist);
+            }
+        }
+    }
+}
+
+fn detach_stmt_children<'x>(stmt: &mut Stmt<'x>, worklist: &mut Vec<DetachItem<'x>>) {
+    match stmt {
+        Stmt::Template(t) => detach_stmts_into(&mut t.children, worklist),
+        Stmt::EmitExpr(e) => detach_expr_into(&mut e.expr, worklist),
+        Stmt::EmitRaw(_) => {}
+        Stmt::ForLoop(f) => {
+            detach_stmts_into(&mut f.body, worklist);
+            detach_stmts_into(&mut f.else_body, worklist);
+            if let Some(filter_expr) = f.filter_expr.take() {
+                worklist.push(DetachItem::Expr(filter_expr));
+            }
+            detach_expr_into(&mut f.iter, worklist);
+            detach_expr_into(&mut f.target, worklist);
+        }
+        Stmt::IfCond(i) => {
+            detach_stmts_into(&mut i.true_body, worklist);
+            detach_stmts_into(&mut i.false_body, worklist);
+            detach_expr_into(&mut i.expr, worklist);
+        }
+        Stmt::WithBlock(w) => {
+            detach_stmts_into(&mut w.body, worklist);
+            for (target, value) in w.assignments.iter_mut() {
+                detach_expr_into(value, worklist);
+                detach_expr_into(target, worklist);
+            }
+        }
+        Stmt::Set(s) => {
+            detach_expr_into(&mut s.expr, worklist);
+            detach_expr_into(&mut s.target, worklist);
+        }
+        Stmt::SetBlock(s) => {
+            detach_stmts_into(&mut s.body, worklist);
+            if let Some(filter) = s.filter.take() {
+                worklist.push(DetachItem::Expr(filter));
+            }
+            detach_expr_into(&mut s.target, worklist);
+        }
+        #[cfg(feature = "multi_template")]
+        Stmt::Block(b) => detach_stmts_into(&mut b.body, worklist),
+        #[cfg(feature = "multi_template")]
+        Stmt::Extends(e) => detach_expr_into(&mut e.name, worklist),
+        #[cfg(feature = "multi_template")]
+        Stmt::Include(i) => detach_expr_into(&mut i.name, worklist),
+        #[cfg(feature = "multi_template")]
+        Stmt::Import(i) => {
+            detach_expr_into(&mut i.expr, worklist);
+            detach_expr_into(&mut i.name, worklist);
+        }
+        #[cfg(feature = "multi_template")]
+        Stmt::FromImport(f) => {
+            for (name, alias) in f.names.iter_mut() {
+                if let Some(alias) = alias.take() {
+                    worklist.push(DetachItem::Expr(alias));
+                }
+                detach_expr_into(name, worklist);
+            }
+            detach_expr_into(&mut f.expr, worklist);
+        }
+        Stmt::AutoEscape(a) => detach_stmts_into(&mut a.body, worklist),
+        Stmt::FilterBlock(f) => {
+            detach_stmts_into(&mut f.body, worklist);
+            detach_expr_into(&mut f.filter, worklist);
+        }
+        #[cfg(feature = "macros")]
+        Stmt::Macro(m) => {
+            detach_stmts_into(&mut m.body, worklist);
+            for default in m.defaults.iter_mut() {
+                detach_expr_into(default, worklist);
+            }
+            for arg in m.args.iter_mut() {
+                detach_expr_into(arg, worklist);
+            }
+        }
+        #[cfg(feature = "macros")]
+        Stmt::CallBlock(c) => {
+            c.macro_decl.detach_children(worklist);
+            detach_call_into(&mut c.call, worklist);
+        }
+        #[cfg(feature = "loop_controls")]
+        Stmt::Continue(_) | Stmt::Break(_) => {}
+        Stmt::Do(d) => detach_call_into(&mut d.call, worklist),
+    }
+}
+
+impl<'a> DetachChildren for Expr<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_expr_children(self, worklist)
+    }
+}
+
+impl<'a> DetachChildren for Stmt<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_stmt_children(self, worklist)
+    }
+}
+
+impl<'a> DetachChildren for Var<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, _worklist: &mut Vec<Self::Item>) {}
+}
+
+impl DetachChildren for Const {
+    type Item = DetachItem<'static>;
+    fn detach_children(&mut self, _worklist: &mut Vec<Self::Item>) {}
+}
+
+impl<'a> DetachChildren for Slice<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        if let Some(start) = self.start.take() {
+            worklist.push(DetachItem::Expr(start));
+        }
+        if let Some(stop) = self.stop.take() {
+            worklist.push(DetachItem::Expr(stop));
+        }
+        if let Some(step) = self.step.take() {
+            worklist.push(DetachItem::Expr(step));
+        }
+        detach_expr_into(&mut self.expr, worklist);
+    }
+}
+
+impl<'a> DetachChildren for UnaryOp<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_expr_into(&mut self.expr, worklist);
+    }
+}
+
+impl<'a> DetachChildren for BinOp<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_expr_into(&mut self.right, worklist);
+        detach_expr_into(&mut self.left, worklist);
+    }
+}
+
+impl<'a> DetachChildren for Compare<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        for op in self.ops.iter_mut() {
+            detach_expr_into(&mut op.expr, worklist);
+        }
+        detach_expr_into(&mut self.expr, worklist);
+    }
+}
+
+impl<'a> DetachChildren for IfExpr<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        if let Some(false_expr) = self.false_expr.take() {
+            worklist.push(DetachItem::Expr(false_expr));
+        }
+        detach_expr_into(&mut self.true_expr, worklist);
+        detach_expr_into(&mut self.test_expr, worklist);
+    }
+}
+
+impl<'a> DetachChildren for Filter<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        if let Some(inner) = self.expr.take() {
+            worklist.push(DetachItem::Expr(inner));
+        }
+        for arg in self.args.iter_mut() {
+            detach_call_arg(arg, worklist);
+        }
+    }
+}
+
+impl<'a> DetachChildren for Test<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_expr_into(&mut self.expr, worklist);
+        for arg in self.args.iter_mut() {
+            detach_call_arg(arg, worklist);
+        }
+    }
+}
+
+impl<'a> DetachChildren for GetAttr<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_expr_into(&mut self.expr, worklist);
+    }
+}
+
+impl<'a> DetachChildren for GetItem<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_expr_into(&mut self.subscript_expr, worklist);
+        detach_expr_into(&mut self.expr, worklist);
+    }
+}
+
+impl<'a> DetachChildren for Call<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_expr_into(&mut self.expr, worklist);
+        for arg in self.args.iter_mut() {
+            detach_call_arg(arg, worklist);
+        }
+    }
+}
+
+impl<'a> DetachChildren for List<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        for item in self.items.iter_mut() {
+            detach_expr_into(item, worklist);
+        }
+    }
+}
+
+impl<'a> DetachChildren for Tuple<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        for item in self.items.iter_mut() {
+            detach_expr_into(item, worklist);
+        }
+    }
+}
+
+impl<'a> DetachChildren for Map<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        for key in self.keys.iter_mut() {
+            detach_expr_into(key, worklist);
+        }
+        for value in self.values.iter_mut() {
+            detach_expr_into(value, worklist);
+        }
+    }
+}
+
+impl<'a> DetachChildren for Template<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_stmts_into(&mut self.children, worklist);
+    }
+}
+
+impl<'a> DetachChildren for EmitExpr<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_expr_into(&mut self.expr, worklist);
+    }
+}
+
+impl<'a> DetachChildren for EmitRaw<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, _worklist: &mut Vec<Self::Item>) {}
+}
+
+impl<'a> DetachChildren for ForLoop<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_stmts_into(&mut self.body, worklist);
+        detach_stmts_into(&mut self.else_body, worklist);
+        if let Some(filter_expr) = self.filter_expr.take() {
+            worklist.push(DetachItem::Expr(filter_expr));
+        }
+        detach_expr_into(&mut self.iter, worklist);
+        detach_expr_into(&mut self.target, worklist);
+    }
+}
+
+impl<'a> DetachChildren for IfCond<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_stmts_into(&mut self.true_body, worklist);
+        detach_stmts_into(&mut self.false_body, worklist);
+        detach_expr_into(&mut self.expr, worklist);
+    }
+}
+
+impl<'a> DetachChildren for WithBlock<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_stmts_into(&mut self.body, worklist);
+        for (target, value) in self.assignments.iter_mut() {
+            detach_expr_into(value, worklist);
+            detach_expr_into(target, worklist);
+        }
+    }
+}
+
+impl<'a> DetachChildren for Set<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_expr_into(&mut self.expr, worklist);
+        detach_expr_into(&mut self.target, worklist);
+    }
+}
+
+impl<'a> DetachChildren for SetBlock<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_stmts_into(&mut self.body, worklist);
+        if let Some(filter) = self.filter.take() {
+            worklist.push(DetachItem::Expr(filter));
+        }
+        detach_expr_into(&mut self.target, worklist);
+    }
+}
+
+#[cfg(feature = "multi_template")]
+impl<'a> DetachChildren for Block<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_stmts_into(&mut self.body, worklist);
+    }
+}
+
+#[cfg(feature = "multi_template")]
+impl<'a> DetachChildren for Extends<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_expr_into(&mut self.name, worklist);
+    }
+}
+
+#[cfg(feature = "multi_template")]
+impl<'a> DetachChildren for Include<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_expr_into(&mut self.name, worklist);
+    }
+}
+
+#[cfg(feature = "multi_template")]
+impl<'a> DetachChildren for Import<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_expr_into(&mut self.expr, worklist);
+        detach_expr_into(&mut self.name, worklist);
+    }
+}
+
+#[cfg(feature = "multi_template")]
+impl<'a> DetachChildren for FromImport<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        for (name, alias) in self.names.iter_mut() {
+            if let Some(alias) = alias.take() {
+                worklist.push(DetachItem::Expr(alias));
+            }
+            detach_expr_into(name, worklist);
+        }
+        detach_expr_into(&mut self.expr, worklist);
+    }
+}
+
+impl<'a> DetachChildren for AutoEscape<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_stmts_into(&mut self.body, worklist);
+    }
+}
+
+impl<'a> DetachChildren for FilterBlock<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_stmts_into(&mut self.body, worklist);
+        detach_expr_into(&mut self.filter, worklist);
+    }
+}
+
+#[cfg(feature = "macros")]
+impl<'a> DetachChildren for Macro<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_stmts_into(&mut self.body, worklist);
+        for default in self.defaults.iter_mut() {
+            detach_expr_into(default, worklist);
+        }
+        for arg in self.args.iter_mut() {
+            detach_expr_into(arg, worklist);
+        }
+    }
+}
+
+#[cfg(feature = "macros")]
+impl<'a> DetachChildren for CallBlock<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        self.macro_decl.detach_children(worklist);
+        detach_call_into(&mut self.call, worklist);
+    }
+}
+
+#[cfg(feature = "loop_controls")]
+impl DetachChildren for Continue {
+    type Item = DetachItem<'static>;
+    fn detach_children(&mut self, _worklist: &mut Vec<Self::Item>) {}
+}
+
+#[cfg(feature = "loop_controls")]
+impl DetachChildren for Break {
+    type Item = DetachItem<'static>;
+    fn detach_children(&mut self, _worklist: &mut Vec<Self::Item>) {}
+}
+
+impl<'a> DetachChildren for Do<'a> {
+    type Item = DetachItem<'a>;
+    fn detach_children(&mut self, worklist: &mut Vec<Self::Item>) {
+        detach_call_into(&mut self.call, worklist);
+    }
+}
+
+impl<T: DetachChildren> Drop for Spanned<T> {
+    /// Drops a (possibly deeply nested) AST node iteratively.
+    ///
+    /// A long flat chain of binary operators parses into a left-deep
+    /// expression tree; dropping it through the default recursive drop
+    /// glue would overflow the stack and abort the process (#1075).
+    /// Children are therefore detached into an explicit worklist and
+    /// dropped one node at a time, keeping drop depth constant
+    /// regardless of tree depth.
+    fn drop(&mut self) {
+        if std::mem::size_of::<T>() == 0 {
+            return;
+        }
+        let mut worklist: Vec<T::Item> = Vec::new();
+        self.inner.0.detach_children(&mut worklist);
+        while let Some(mut item) = worklist.pop() {
+            item.detach(&mut worklist);
+        }
     }
 }
 
@@ -221,11 +815,27 @@ impl Expr<'_> {
                 UnaryOpKind::Not => c.expr.as_const().map(|value| Value::from(!value.is_true())),
                 UnaryOpKind::Neg => c.expr.as_const().and_then(|v| ops::neg(&v).ok()),
             },
-            Expr::BinOp(c) => {
-                let (Some(left), Some(right)) = (c.left.as_const(), c.right.as_const()) else {
-                    return None;
+            Expr::BinOp(_) => {
+                // Walk the left spine iteratively: a long flat chain of
+                // operators (`1 + 1 + 1 + ...`) parses into a left-deep
+                // tree, and recursing per operator would overflow the
+                // stack on sufficiently long chains.
+                let mut spine: Vec<(&Spanned<BinOp<'_>>, &Expr<'_>)> = Vec::new();
+                let mut node = self;
+                let mut value = loop {
+                    match node {
+                        Expr::BinOp(c) => {
+                            spine.push((c, &c.right));
+                            node = &c.left;
+                        }
+                        _ => break node.as_const()?,
+                    }
                 };
-                eval_binop(c.op, &left, &right)
+                for (c, right) in spine.into_iter().rev() {
+                    let right = right.as_const()?;
+                    value = eval_binop(c.op, &value, &right)?;
+                }
+                Some(value)
             }
             Expr::Compare(c) => {
                 let mut left = c.expr.as_const()?;
