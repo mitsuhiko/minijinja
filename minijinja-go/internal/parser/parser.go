@@ -261,6 +261,18 @@ func tokenDescription(tok *lexer.Token) string {
 
 // --- Expression Parsing ---
 
+// enterNesting counts one more level of AST nesting against the recursion
+// limit.  Loops that wrap an expression in another node (operator chains,
+// attribute access, filters, ...) build deep trees without recursing in the
+// parser, but later passes walk these trees recursively.
+func (p *Parser) enterNesting() *Error {
+	p.depth++
+	if p.depth > maxRecursion {
+		return p.syntaxError("template exceeds maximum recursion limits")
+	}
+	return nil
+}
+
 func (p *Parser) parseExpr() (Expr, *Error) {
 	p.depth++
 	if p.depth > maxRecursion {
@@ -306,11 +318,15 @@ func (p *Parser) parseIfExpr() (Expr, *Error) {
 
 func (p *Parser) parseOr() (Expr, *Error) {
 	span := p.currentSpan()
+	defer func(depth int) { p.depth = depth }(p.depth)
 	left, err := p.parseAnd()
 	if err != nil {
 		return nil, err
 	}
 	for p.skipKeyword("or") {
+		if err := p.enterNesting(); err != nil {
+			return nil, err
+		}
 		right, err := p.parseAnd()
 		if err != nil {
 			return nil, err
@@ -322,11 +338,15 @@ func (p *Parser) parseOr() (Expr, *Error) {
 
 func (p *Parser) parseAnd() (Expr, *Error) {
 	span := p.currentSpan()
+	defer func(depth int) { p.depth = depth }(p.depth)
 	left, err := p.parseNot()
 	if err != nil {
 		return nil, err
 	}
 	for p.skipKeyword("and") {
+		if err := p.enterNesting(); err != nil {
+			return nil, err
+		}
 		right, err := p.parseNot()
 		if err != nil {
 			return nil, err
@@ -339,6 +359,10 @@ func (p *Parser) parseAnd() (Expr, *Error) {
 func (p *Parser) parseNot() (Expr, *Error) {
 	span := p.currentSpan()
 	if p.skipKeyword("not") {
+		defer func(depth int) { p.depth = depth }(p.depth)
+		if err := p.enterNesting(); err != nil {
+			return nil, err
+		}
 		expr, err := p.parseNot()
 		if err != nil {
 			return nil, err
@@ -450,6 +474,7 @@ func compareOpToBinOp(op CompareOpKind) (BinOpKind, bool) {
 
 func (p *Parser) parseMath1() (Expr, *Error) {
 	span := p.currentSpan()
+	defer func(depth int) { p.depth = depth }(p.depth)
 	left, err := p.parseConcat()
 	if err != nil {
 		return nil, err
@@ -464,6 +489,9 @@ func (p *Parser) parseMath1() (Expr, *Error) {
 		default:
 			return left, nil
 		}
+		if err := p.enterNesting(); err != nil {
+			return nil, err
+		}
 		right, err := p.parseConcat()
 		if err != nil {
 			return nil, err
@@ -474,11 +502,15 @@ func (p *Parser) parseMath1() (Expr, *Error) {
 
 func (p *Parser) parseConcat() (Expr, *Error) {
 	span := p.currentSpan()
+	defer func(depth int) { p.depth = depth }(p.depth)
 	left, err := p.parseMath2()
 	if err != nil {
 		return nil, err
 	}
 	for p.skip(lexer.TokenTilde) {
+		if err := p.enterNesting(); err != nil {
+			return nil, err
+		}
 		right, err := p.parseMath2()
 		if err != nil {
 			return nil, err
@@ -490,6 +522,7 @@ func (p *Parser) parseConcat() (Expr, *Error) {
 
 func (p *Parser) parseMath2() (Expr, *Error) {
 	span := p.currentSpan()
+	defer func(depth int) { p.depth = depth }(p.depth)
 	left, err := p.parsePow()
 	if err != nil {
 		return nil, err
@@ -508,6 +541,9 @@ func (p *Parser) parseMath2() (Expr, *Error) {
 		default:
 			return left, nil
 		}
+		if err := p.enterNesting(); err != nil {
+			return nil, err
+		}
 		right, err := p.parsePow()
 		if err != nil {
 			return nil, err
@@ -518,11 +554,15 @@ func (p *Parser) parseMath2() (Expr, *Error) {
 
 func (p *Parser) parsePow() (Expr, *Error) {
 	span := p.currentSpan()
+	defer func(depth int) { p.depth = depth }(p.depth)
 	left, err := p.parseUnary()
 	if err != nil {
 		return nil, err
 	}
 	for p.skip(lexer.TokenPow) {
+		if err := p.enterNesting(); err != nil {
+			return nil, err
+		}
 		right, err := p.parseUnary()
 		if err != nil {
 			return nil, err
@@ -554,6 +594,10 @@ func (p *Parser) parseUnaryOnly() (Expr, *Error) {
 	span := p.currentSpan()
 	if p.skip(lexer.TokenMinus) {
 		operandSpan := p.currentSpan()
+		defer func(depth int) { p.depth = depth }(p.depth)
+		if err := p.enterNesting(); err != nil {
+			return nil, err
+		}
 		expr, err := p.parseUnaryOnly()
 		if err != nil {
 			return nil, err
@@ -568,8 +612,14 @@ func (p *Parser) parseUnaryOnly() (Expr, *Error) {
 }
 
 func (p *Parser) parsePostfix(expr Expr, span Span) (Expr, *Error) {
+	defer func(depth int) { p.depth = depth }(p.depth)
 	for {
 		nextSpan := p.currentSpan()
+		if p.matchesAny(lexer.TokenDot, lexer.TokenBracketOpen, lexer.TokenParenOpen) {
+			if err := p.enterNesting(); err != nil {
+				return nil, err
+			}
+		}
 		switch {
 		case p.skip(lexer.TokenDot):
 			tok := p.advance()
@@ -650,7 +700,13 @@ func (p *Parser) parsePostfix(expr Expr, span Span) (Expr, *Error) {
 }
 
 func (p *Parser) parseFilterExpr(expr Expr) (Expr, *Error) {
+	defer func(depth int) { p.depth = depth }(p.depth)
 	for {
+		if p.matches(lexer.TokenPipe) || p.matchesKeyword("is") {
+			if err := p.enterNesting(); err != nil {
+				return nil, err
+			}
+		}
 		switch {
 		case p.skip(lexer.TokenPipe):
 			name, span, err := p.expectIdent("identifier")

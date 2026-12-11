@@ -280,3 +280,27 @@ fn test_range_near_integer_limits() {
         "{err}"
     );
 }
+
+#[test]
+fn test_long_expression_chains_fail_to_parse() {
+    let env = Environment::new();
+    for (prefix, repeated, suffix) in [
+        ("{{ 1", " + 1", " }}"),
+        ("{{ x", " or x", " }}"),
+        ("{{ x", ".y", " }}"),
+        ("{{ x", "[0]", " }}"),
+        ("{{ x", "()", " }}"),
+        ("{{ x", "|abs", " }}"),
+        ("{{ x", " is number", " }}"),
+        ("{{ ", "not ", "x }}"),
+        ("{{ ", "- ", "x }}"),
+    ] {
+        let source = format!("{}{}{}", prefix, repeated.repeat(30_000), suffix);
+        let err = env.template_from_str(&source).unwrap_err();
+        assert_eq!(
+            err.detail(),
+            Some("template exceeds maximum recursion limits"),
+            "{repeated:?}"
+        );
+    }
+}

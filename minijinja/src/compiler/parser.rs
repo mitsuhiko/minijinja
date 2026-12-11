@@ -189,6 +189,7 @@ macro_rules! binop {
     ($func:ident, $next:ident, { $($tok:tt)* }) => {
         fn $func(&mut self) -> Result<ast::Expr<'a>, Error> {
             let span = self.stream.current_span();
+            let depth = self.depth;
             let mut left = ok!(self.$next());
             loop {
                 let op = match ok!(self.stream.current()) {
@@ -196,12 +197,14 @@ macro_rules! binop {
                     _ => break,
                 };
                 ok!(self.stream.next());
+                ok!(self.enter_nesting());
                 let right = ok!(self.$next());
                 left = ast::Expr::BinOp(Spanned::new(
                     ast::BinOp { op, left, right, },
                     self.stream.expand_span(span),
                 ));
             }
+            self.depth = depth;
             Ok(left)
         }
     };
@@ -219,7 +222,7 @@ macro_rules! unaryop {
             Ok(ast::Expr::UnaryOp(Spanned::new(
                 ast::UnaryOp {
                     op,
-                    expr: ok!(self.$func()),
+                    expr: ok!(with_recursion_guard!(self, self.$func())),
                 },
                 self.stream.expand_span(span),
             )))
@@ -229,12 +232,7 @@ macro_rules! unaryop {
 
 macro_rules! with_recursion_guard {
     ($parser:expr, $expr:expr) => {{
-        $parser.depth += 1;
-        if $parser.depth > MAX_RECURSION {
-            return Err(syntax_error(Cow::Borrowed(
-                "template exceeds maximum recursion limits",
-            )));
-        }
+        ok!($parser.enter_nesting());
         let rv = $expr;
         $parser.depth -= 1;
         rv
@@ -264,6 +262,22 @@ impl<'a> Parser<'a> {
             #[cfg(feature = "multi_template")]
             blocks: BTreeSet::new(),
             depth: 0,
+        }
+    }
+
+    /// Counts one more level of AST nesting against the recursion limit.
+    ///
+    /// Loops that wrap an expression in another node (operator chains,
+    /// attribute access, filters, ...) build deep trees without recursing in
+    /// the parser, but later passes walk these trees recursively.
+    fn enter_nesting(&mut self) -> Result<(), Error> {
+        self.depth += 1;
+        if self.depth > MAX_RECURSION {
+            Err(syntax_error(Cow::Borrowed(
+                "template exceeds maximum recursion limits",
+            )))
+        } else {
+            Ok(())
         }
     }
 
@@ -433,7 +447,7 @@ impl<'a> Parser<'a> {
         }
         ok!(self.stream.next());
         let operand_span = self.stream.current_span();
-        let operand = ok!(self.parse_unary_only());
+        let operand = ok!(with_recursion_guard!(self, self.parse_unary_only()));
         let operand = ok!(self.parse_postfix(operand, operand_span));
         Ok(ast::Expr::UnaryOp(Spanned::new(
             ast::UnaryOp {
@@ -457,8 +471,12 @@ impl<'a> Parser<'a> {
         mut span: Span,
     ) -> Result<ast::Expr<'a>, Error> {
         let mut expr = expr;
+        let depth = self.depth;
         loop {
             let next_span = self.stream.current_span();
+            if matches_token!(self, Token::Dot | Token::BracketOpen | Token::ParenOpen) {
+                ok!(self.enter_nesting());
+            }
             match ok!(self.stream.current()) {
                 Some((Token::Dot, _)) => {
                     ok!(self.stream.next());
@@ -548,6 +566,7 @@ impl<'a> Parser<'a> {
             }
             span = next_span;
         }
+        self.depth = depth;
         Ok(expr)
     }
 
@@ -575,7 +594,11 @@ impl<'a> Parser<'a> {
 
     fn parse_filter_expr(&mut self, expr: ast::Expr<'a>) -> Result<ast::Expr<'a>, Error> {
         let mut expr = expr;
+        let depth = self.depth;
         loop {
+            if matches_token!(self, Token::Pipe | Token::Ident("is")) {
+                ok!(self.enter_nesting());
+            }
             match ok!(self.stream.current()) {
                 Some((Token::Pipe, _)) => {
                     ok!(self.stream.next());
@@ -643,6 +666,7 @@ impl<'a> Parser<'a> {
                 _ => break,
             }
         }
+        self.depth = depth;
         Ok(expr)
     }
 
