@@ -182,11 +182,16 @@ func asBigInt(val value.Value) (*big.Int, bool) {
 	return new(big.Int).SetString(val.String(), 10)
 }
 
-// parseFloat parses a float like Rust's `str::parse::<f64>`, which gives an
-// infinity for numbers too large for a float instead of failing.  Unlike
-// strconv.ParseFloat it does not accept underscores or hexadecimal floats but
-// accepts a sign in front of NaN.
+// parseFloat parses a float like Python's float(s) and the Rust version,
+// which give an infinity for numbers too large for a float instead of failing.
+// Unlike strconv.ParseFloat it accepts surrounding whitespace, underscores only
+// between digits and a sign in front of NaN, and no hexadecimal floats.
 func parseFloat(s string) (float64, error) {
+	s = strings.TrimSpace(s)
+	// with misplaced underscores, parsing fails on the underscore below
+	if stripped, ok := stripUnderscores(s, false, isASCIIDigit); ok {
+		s = stripped
+	}
 	unsigned := s
 	if strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-") {
 		unsigned = s[1:]
@@ -202,6 +207,37 @@ func parseFloat(s string) (float64, error) {
 		return f, nil
 	}
 	return f, err
+}
+
+// stripUnderscores removes the underscores that Python accepts in numbers,
+// such as in 1_000.  Every underscore has to be followed by a digit, and
+// preceded by one unless leading allows it at the start.  It returns false if
+// an underscore is misplaced.
+func stripUnderscores(s string, leading bool, isDigit func(byte) bool) (string, bool) {
+	if !strings.Contains(s, "_") {
+		return s, true
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] != '_' {
+			continue
+		}
+		before := leading
+		if i > 0 {
+			before = isDigit(s[i-1])
+		}
+		if !before || i+1 >= len(s) || !isDigit(s[i+1]) {
+			return "", false
+		}
+	}
+	return strings.ReplaceAll(s, "_", ""), true
+}
+
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
+func isASCIIAlnum(b byte) bool {
+	return isASCIIDigit(b) || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 // floatToInt converts a float to an integer like `f as i128` does in Rust:
@@ -3195,6 +3231,9 @@ func FilterInt(state State, val value.Value, args []value.Value, kwargs map[stri
 		}
 		f, err := parseFloat(s)
 		if err == nil {
+			if hasDefault && (math.IsInf(f, 0) || math.IsNaN(f)) {
+				return def, nil
+			}
 			return floatToInt(f), nil
 		}
 		convErr = mjerrors.NewError(mjerrors.ErrInvalidOperation, err.Error())
@@ -3207,17 +3246,17 @@ func FilterInt(state State, val value.Value, args []value.Value, kwargs map[stri
 	return value.Undefined(), convErr
 }
 
-// parseIntWithBase parses an integer like Python's int(s, base) does, except
-// that underscores and surrounding whitespace are not accepted.  Like in Rust,
-// the result has to fit into an i128.
+// parseIntWithBase parses an integer like Python's int(s, base) does.  Like
+// in Rust, the result has to fit into an i128.
 func parseIntWithBase(s string, base int64) (*big.Int, bool) {
 	sign := ""
-	digits := s
+	digits := strings.TrimSpace(s)
 	if rest, ok := strings.CutPrefix(digits, "-"); ok {
 		sign, digits = "-", rest
 	} else {
 		digits = strings.TrimPrefix(digits, "+")
 	}
+	unsigned := digits
 	prefixBase := int64(0)
 	if len(digits) >= 2 {
 		switch strings.ToLower(digits[:2]) {
@@ -3235,7 +3274,7 @@ func parseIntWithBase(s string, base int64) (*big.Int, bool) {
 		base, digits = prefixBase, digits[2:]
 	case base == 0:
 		// without a prefix, only zero may start with a 0
-		if strings.HasPrefix(digits, "0") && strings.Trim(digits, "0") != "" {
+		if strings.HasPrefix(digits, "0") && strings.Trim(digits, "0_") != "" {
 			return nil, false
 		}
 		base = 10
@@ -3244,8 +3283,12 @@ func parseIntWithBase(s string, base int64) (*big.Int, bool) {
 	case base < 2 || base > 36:
 		return nil, false
 	}
-	// SetString accepts underscores only with base 0, but it would take a
-	// second sign
+	// an underscore may also directly follow the prefix
+	digits, ok := stripUnderscores(digits, len(digits) < len(unsigned), isASCIIAlnum)
+	if !ok {
+		return nil, false
+	}
+	// SetString would take a second sign
 	if strings.HasPrefix(digits, "+") || strings.HasPrefix(digits, "-") {
 		return nil, false
 	}
