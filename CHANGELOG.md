@@ -4,6 +4,7 @@ All notable changes to MiniJinja are documented here.
 
 ## Unreleased
 
+* `str.rsplit` is now implemented in `pycompat`, so `'a,b,c'.rsplit(',', 1)` is `['a,b', 'c']` and templates such as `content.rsplit('</think>', 1)[-1]` no longer fail with "unknown method".  Like in Python, splitting starts from the right, a negative `maxsplit` means no limit, no separator splits on whitespace, and an empty separator is an error.
 * Whitespace inside blocks may now be any Unicode whitespace, like in Jinja2.  Before, a non-breaking space or another non-ASCII space inside `{{ }}` or `{% %}`, such as `{{\u00a0x }}`, failed with "unexpected character".  Trimming and line statements already accepted Unicode whitespace.
 * Fixed the `format` filter and `str.format` padding non-ASCII strings by their length in bytes in Rust, so `"%5s"|format("äö")` was `" äö"` and `"{:>5}".format("日本")` was not padded at all.  Like in Python and Go, the width now counts characters.
 * The `cycler` function in `minijinja-contrib` now takes its values as arguments like in Jinja2 and as its documentation shows, so `cycler("odd", "even")` no longer fails with "not iterable".  A single list or iterable is still taken as the values, as before in Rust, and now also in Go.  It also gained Jinja2's `reset()` method and `current` attribute.  This applies to the function registered by `add_to_environment`; the public `cycler` function still takes a list.  In Go, `current` now returns the value that `next()` returns next instead of the previous one, and `cycler()` without values fails like in Rust.

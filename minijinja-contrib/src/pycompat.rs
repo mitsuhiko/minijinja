@@ -39,6 +39,7 @@ use minijinja::{Error, ErrorKind, State, Value};
 /// * `str.lstrip`
 /// * `str.replace`
 /// * `str.rfind`
+/// * `str.rsplit`
 /// * `str.rstrip`
 /// * `str.split`
 /// * `str.splitlines`
@@ -59,6 +60,41 @@ pub fn unknown_method_callback(
         ValueKind::Seq => seq_methods(value, method, args),
         _ => Err(Error::from(ErrorKind::UnknownMethod)),
     }
+}
+
+/// Python's `str.isspace` for one character: Rust's `char::is_whitespace` plus
+/// U+001C..U+001F, which Python also counts as whitespace.
+fn is_python_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// Python's `str.rsplit`: splits from the right, so after `maxsplit` splits the
+/// rest is the first word; with no separator, whitespace runs separate the words
+/// and the remainder keeps its leading whitespace.
+fn python_rsplit<'a>(s: &'a str, sep: Option<&str>, maxsplit: Option<usize>) -> Vec<&'a str> {
+    let mut words: Vec<&str> = match (sep, maxsplit) {
+        (Some(sep), Some(n)) => s.rsplitn(n.saturating_add(1), sep).collect(),
+        (Some(sep), None) => s.rsplit(sep).collect(),
+        (None, _) => {
+            let mut words = Vec::new();
+            let mut rest = s.trim_end_matches(is_python_space);
+            while !rest.is_empty() {
+                if maxsplit == Some(words.len()) {
+                    words.push(rest);
+                    break;
+                }
+                let start = rest
+                    .char_indices()
+                    .rfind(|&(_, c)| is_python_space(c))
+                    .map_or(0, |(i, c)| i + c.len_utf8());
+                words.push(&rest[start..]);
+                rest = rest[..start].trim_end_matches(is_python_space);
+            }
+            words
+        }
+    };
+    words.reverse();
+    words
 }
 
 /// Charges fuel for creating `n` bytes.
@@ -192,6 +228,24 @@ fn string_methods(
             Ok(minijinja::filters::split(value, sep, maxsplits)?
                 .try_iter()?
                 .collect::<Value>())
+        }
+        "rsplit" => {
+            let (sep, maxsplit): (Option<&str>, Option<i64>) = from_args(args)?;
+            if sep == Some("") {
+                return Err(Error::new(ErrorKind::InvalidOperation, "empty separator"));
+            }
+            let maxsplit = maxsplit.and_then(|n| usize::try_from(n).ok());
+            let preserve_safety = value.is_safe();
+            Ok(python_rsplit(s, sep, maxsplit)
+                .into_iter()
+                .map(|part| {
+                    if preserve_safety {
+                        Value::from_safe_string(part.to_owned())
+                    } else {
+                        Value::from(part)
+                    }
+                })
+                .collect())
         }
         "splitlines" => {
             let (keepends,): (Option<bool>,) = from_args(args)?;

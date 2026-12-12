@@ -1,5 +1,5 @@
 #![cfg(feature = "pycompat")]
-use minijinja::{Environment, Value};
+use minijinja::{context, Environment, Value};
 use minijinja_contrib::pycompat::unknown_method_callback;
 use similar_asserts::assert_eq;
 
@@ -99,6 +99,90 @@ fn test_string_methods() {
     assert!(eval_expr("'foobarbaz'.endswith(('baz', 'bar'))").is_true());
     assert!(!eval_expr("'foobarbazblah'.endswith(('baz', 'bar'))").is_true());
     assert_eq!(eval_expr("'|'.join([1, 2, 3])").as_str(), Some("1|2|3"));
+}
+
+/// Expected values from CPython 3.12's `str.rsplit()`.
+#[test]
+fn test_rsplit_matches_python() {
+    for (s, sep, maxsplit, expected) in [
+        ("a,b,c", Some(","), Some(1), &["a,b", "c"] as &[&str]),
+        ("a,b,c", Some(","), Some(0), &["a,b,c"]),
+        ("a,b,c", Some(","), Some(-1), &["a", "b", "c"]),
+        ("a,b,c", Some(","), None, &["a", "b", "c"]),
+        ("a,b,c", None, None, &["a,b,c"]),
+        ("aaa", Some("aa"), None, &["a", ""]),
+        ("aaa", Some("aa"), Some(1), &["a", ""]),
+        ("é,你,x", Some(","), Some(1), &["é,你", "x"]),
+        ("  a b  c  ", None, None, &["a", "b", "c"]),
+        ("  a b  c  ", None, Some(1), &["  a b", "c"]),
+        ("  a b  c  ", None, Some(0), &["  a b  c"]),
+        ("  a b  c  ", None, Some(-1), &["a", "b", "c"]),
+        ("\u{1c} a \u{1f}", None, None, &["a"]),
+        ("  ", None, None, &[]),
+        ("", None, None, &[]),
+        (
+            "a</think>b </think>\nanswer",
+            Some("</think>"),
+            Some(1),
+            &["a</think>b ", "\nanswer"],
+        ),
+        (
+            "a</think>b</think>answer",
+            Some("</think>"),
+            Some(1),
+            &["a</think>b", "answer"],
+        ),
+        ("a\tb\nc", None, Some(1), &["a\tb", "c"]),
+        (",a,", Some(","), None, &["", "a", ""]),
+        ("xx", Some("x"), Some(0), &["xx"]),
+        ("a b  c", Some(" "), Some(1), &["a b ", "c"]),
+        ("", Some(","), None, &[""]),
+    ] {
+        let expr = match (sep, maxsplit) {
+            (None, None) => "s.rsplit()".to_string(),
+            (Some(_), None) => "s.rsplit(sep)".to_string(),
+            (None, Some(_)) => "s.rsplit(none, maxsplit)".to_string(),
+            (Some(_), Some(_)) => "s.rsplit(sep, maxsplit)".to_string(),
+        };
+        let mut env = Environment::new();
+        env.set_unknown_method_callback(unknown_method_callback);
+        let got = env
+            .compile_expression(&expr)
+            .unwrap()
+            .eval(context! { s, sep, maxsplit })
+            .unwrap_or_else(|err| panic!("{s:?}.rsplit({sep:?}, {maxsplit:?}) failed: {err}"));
+        let got: Vec<String> = got
+            .try_iter()
+            .unwrap()
+            .map(|item| item.to_string())
+            .collect();
+        assert_eq!(got, expected, "{s:?}.rsplit({sep:?}, {maxsplit:?})");
+    }
+
+    assert!(eval_err_expr("'abc'.rsplit('')").contains("empty separator"));
+
+    let mut env = Environment::new();
+    env.set_unknown_method_callback(unknown_method_callback);
+    let out = env
+        .render_str(
+            "{{ content.rsplit('</think>', 1)[-1] }}",
+            context! { content => "a</think>b</think>answer" },
+        )
+        .unwrap();
+    assert_eq!(out, "answer");
+
+    let safe = env
+        .compile_expression("s.rsplit(',')")
+        .unwrap()
+        .eval(context! { s => Value::from_safe_string("a,b".into()) })
+        .unwrap();
+    assert!(safe.try_iter().unwrap().all(|item| item.is_safe()));
+    let plain = env
+        .compile_expression("s.rsplit(',')")
+        .unwrap()
+        .eval(context! { s => "a,b" })
+        .unwrap();
+    assert!(plain.try_iter().unwrap().all(|item| !item.is_safe()));
 }
 
 #[test]
