@@ -1,5 +1,5 @@
 #![cfg(feature = "pycompat")]
-use minijinja::{Environment, Value};
+use minijinja::{context, Environment, Value};
 use minijinja_contrib::pycompat::unknown_method_callback;
 use similar_asserts::assert_eq;
 
@@ -7,6 +7,15 @@ fn eval_expr(expr: &str) -> Value {
     let mut env = Environment::new();
     env.set_unknown_method_callback(unknown_method_callback);
     env.compile_expression(expr).unwrap().eval(()).unwrap()
+}
+
+fn eval_ctx(expr: &str, ctx: minijinja::Value) -> Value {
+    let mut env = Environment::new();
+    env.set_unknown_method_callback(unknown_method_callback);
+    env.compile_expression(expr)
+        .unwrap()
+        .eval(ctx)
+        .unwrap_or_else(|err| panic!("{expr} failed: {err}"))
 }
 
 fn eval_err_expr(expr: &str) -> String {
@@ -99,6 +108,78 @@ fn test_string_methods() {
     assert!(eval_expr("'foobarbaz'.endswith(('baz', 'bar'))").is_true());
     assert!(!eval_expr("'foobarbazblah'.endswith(('baz', 'bar'))").is_true());
     assert_eq!(eval_expr("'|'.join([1, 2, 3])").as_str(), Some("1|2|3"));
+}
+
+/// Expected values from CPython 3.12's `str.find()` and `str.rfind()`.
+#[test]
+fn test_find_start_end_match_python() {
+    for (s, sub, start, end, find, rfind) in [
+        ("abcabc", "b", None, None, 1, 4),
+        ("abcabc", "b", Some(2), None, 4, 4),
+        ("abcabc", "b", Some(2), Some(5), 4, 4),
+        ("abcabc", "b", Some(-5), None, 1, 4),
+        ("abcabc", "b", None, Some(-3), 1, 1),
+        ("abcabc", "b", Some(-5), Some(-1), 1, 4),
+        ("abcabc", "b", Some(0), Some(100), 1, 4),
+        ("abcabc", "b", Some(100), None, -1, -1),
+        ("abcabc", "", Some(7), None, -1, -1),
+        ("abcabc", "", Some(6), None, 6, 6),
+        ("abcabc", "", Some(-100), Some(-100), 0, 0),
+        ("abcabc", "", None, Some(-7), 0, 0),
+        ("abcabc", "abc", Some(1), None, 3, 3),
+        ("abcabc", "abc", None, Some(5), 0, 0),
+        ("abcabc", "abc", Some(-3), None, 3, 3),
+        ("éx你好x<tool_call>", "<tool_call>", None, None, 5, 5),
+        ("éx你好x<tool_call>", "x", None, None, 1, 4),
+        ("éx你好x<tool_call>", "x", Some(2), None, 4, 4),
+        ("éx你好x<tool_call>", "x", Some(0), Some(3), 1, 1),
+        ("éx你好x<tool_call>", "x", Some(-2), None, -1, -1),
+        ("éx你好x<tool_call>", "x", None, Some(-1), 1, 4),
+        ("éx你好x<tool_call>", "x", Some(-100), Some(100), 1, 4),
+        ("éx你好x<tool_call>", "好x", None, None, 3, 3),
+        ("éx你好x<tool_call>", "", Some(17), None, -1, -1),
+        ("éx你好x<tool_call>", "", Some(16), None, 16, 16),
+        ("éx你好x<tool_call>", "", None, Some(-17), 0, 0),
+        ("über über", "er", None, None, 2, 7),
+        ("über über", "ü", None, None, 0, 5),
+        ("über über", "ü", Some(1), None, 5, 5),
+        ("über über", "ü", None, Some(5), 0, 0),
+        ("über über", "ber", Some(2), Some(9), 6, 6),
+        ("", "", None, None, 0, 0),
+        ("", "", Some(1), None, -1, -1),
+        ("foobar", "bar", Some(-3), None, 3, 3),
+        ("foobar", "foo", None, Some(2), -1, -1),
+    ] {
+        // pass the bounds only when the table gives them, so omitted start/end are
+        // covered too
+        let (start, end): (Option<i64>, Option<i64>) = (start, end);
+        let (bounds, start, end) = match (start, end) {
+            (None, None) => ("", Value::UNDEFINED, Value::UNDEFINED),
+            (start, None) => (", start", Value::from(start.unwrap_or(0)), Value::UNDEFINED),
+            (start, Some(end)) => (
+                ", start, end",
+                Value::from(start.unwrap_or(0)),
+                Value::from(end),
+            ),
+        };
+        for (method, expected) in [("find", find), ("rfind", rfind)] {
+            let expr = format!("s.{method}(sub{bounds})");
+            let ctx = context! { s => s, sub => sub, start => start.clone(), end => end.clone() };
+            let got = eval_ctx(&expr, ctx);
+            assert_eq!(
+                got.as_i64(),
+                Some(expected),
+                "{s:?}.{method}({sub:?}, {start:?}, {end:?})"
+            );
+        }
+    }
+
+    // `none` stands in for an omitted bound, like passing None in Python.
+    assert_eq!(
+        eval_expr("'abcabc'.find('b', none, none)").as_i64(),
+        Some(1)
+    );
+    assert_eq!(eval_expr("'abcabc'.rfind('b', 0, none)").as_i64(), Some(4));
 }
 
 #[test]
