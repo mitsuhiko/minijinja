@@ -276,7 +276,7 @@ fn build_globals() -> BTreeMap<Cow<'static, str>, Value> {
         );
         rv.insert(
             "dict".into(),
-            BoxedFunction::new(functions::dict).to_value(),
+            BoxedFunction::new(functions::dict_with_state).to_value(),
         );
         rv.insert(
             "debug".into(),

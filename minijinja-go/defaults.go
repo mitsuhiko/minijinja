@@ -208,12 +208,21 @@ func fnDict(state *State, args []value.Value, kwargs map[string]value.Value) (va
 			if err != nil {
 				return value.Undefined(), err
 			}
-			if items != nil {
-				for _, item := range items {
-					if pair, ok := item.AsSlice(); ok && len(pair) == 2 {
-						result.Set(pair[0], pair[1])
-					}
+			// Like Python's dict(), every item must be a sequence of a key
+			// and a value.
+			for idx, item := range items {
+				switch item.Kind() {
+				case value.KindSeq, value.KindMap, value.KindIterable, value.KindString:
+				default:
+					return value.Undefined(), NewError(ErrInvalidOperation, fmt.Sprintf(
+						"cannot convert dictionary update sequence element #%d to a sequence", idx))
 				}
+				pair := item.Iter()
+				if len(pair) != 2 {
+					return value.Undefined(), NewError(ErrInvalidOperation, fmt.Sprintf(
+						"dictionary update sequence element #%d has length %d; 2 is required", idx, len(pair)))
+				}
+				result.Set(pair[0], pair[1])
 			}
 		}
 	}

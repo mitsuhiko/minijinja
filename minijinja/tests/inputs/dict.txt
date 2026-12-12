@@ -6,3 +6,10 @@
 {{ dict(x=1, y=2) }}
 {{ dict(d, c=3)}}
 {% for _ in [1] %}{{ dict(loop, extra=2)|dictsort }}{% endfor %}
+{{ dict([('a', 1), ['b', 2]]) }}
+{{ dict([('a', 1), ('b', 2), ('a', 3)], c=4) }}
+{{ dict(d|items) }}
+{{ dict(['a', 'b']|zip([1, 2])) }}
+{{ dict(['xy']) }}
+{{ dict([]) }}
+{% set ns = namespace(pairs=[]) %}{% for k in ['x', 'y'] %}{% set ns.pairs = ns.pairs + [(k, k|upper)] %}{% endfor %}{{ dict(ns.pairs) }}

@@ -396,7 +396,7 @@ mod builtins {
     use super::*;
 
     use crate::error::ErrorKind;
-    use crate::value::{checked, Rest, ValueMap, ValueRepr};
+    use crate::value::{checked, Rest, ValueKind, ValueMap, ValueRepr};
 
     /// Returns a range.
     ///
@@ -487,8 +487,34 @@ mod builtins {
     /// ```jinja
     /// {% set new_dict = dict(old_dict, extra_value=2) %}
     /// ```
+    ///
+    /// Like in Jinja2, it can also build a dictionary from a sequence of
+    /// key/value pairs.  A repeated key keeps its first position and takes the
+    /// last value:
+    ///
+    /// ```jinja
+    /// {% set by_name = dict(users|map(attribute="name")|zip(users)) %}
+    /// ```
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
     pub fn dict(value: Option<Value>, update_with: crate::value::Kwargs) -> Result<Value, Error> {
+        dict_impl(None, value, update_with)
+    }
+
+    /// The `dict` function as registered, which charges fuel for the pairs it
+    /// reads.
+    pub(crate) fn dict_with_state(
+        state: &State,
+        value: Option<Value>,
+        update_with: crate::value::Kwargs,
+    ) -> Result<Value, Error> {
+        dict_impl(Some(state), value, update_with)
+    }
+
+    fn dict_impl(
+        state: Option<&State>,
+        value: Option<Value>,
+        update_with: crate::value::Kwargs,
+    ) -> Result<Value, Error> {
         let mut rv = match value {
             None => ValueMap::default(),
             Some(value) => match value.0 {
@@ -499,7 +525,7 @@ mod builtins {
                         None => ValueMap::default(),
                     }
                 }
-                _ => return Err(Error::from(ErrorKind::InvalidOperation)),
+                repr => ok!(dict_from_pairs(state, Value(repr))),
             },
         };
 
@@ -513,6 +539,44 @@ mod builtins {
         }
 
         Ok(Value::from_object(rv))
+    }
+
+    /// Builds a dictionary from a sequence of key/value pairs like Python's
+    /// `dict()`, with Python's error messages for items that are not pairs.
+    fn dict_from_pairs(state: Option<&State>, value: Value) -> Result<ValueMap, Error> {
+        if !matches!(value.kind(), ValueKind::Seq | ValueKind::Iterable) {
+            return Err(Error::from(ErrorKind::InvalidOperation));
+        }
+        let iter = ok!(value.try_iter());
+        let items = match state {
+            Some(state) => ok!(checked(state.fuel_iter(iter)).try_collect_vec()),
+            None => ok!(checked(iter).try_collect_vec()),
+        };
+        let mut rv = ValueMap::default();
+        for (idx, item) in items.into_iter().enumerate() {
+            let pair = match item.try_iter() {
+                Ok(iter) => ok!(checked(iter).try_collect_vec()),
+                Err(err) => {
+                    let msg = format!(
+                        "cannot convert dictionary update sequence element #{idx} to a sequence"
+                    );
+                    return Err(Error::new(ErrorKind::InvalidOperation, msg).with_source(err));
+                }
+            };
+            match <[Value; 2]>::try_from(pair) {
+                Ok([key, value]) => {
+                    rv.insert(key, value);
+                }
+                Err(pair) => {
+                    let len = pair.len();
+                    let msg = format!(
+                        "dictionary update sequence element #{idx} has length {len}; 2 is required"
+                    );
+                    return Err(Error::new(ErrorKind::InvalidOperation, msg));
+                }
+            }
+        }
+        Ok(rv)
     }
 
     /// Outputs the current context or the arguments stringified.
