@@ -1108,7 +1108,12 @@ mod builtins {
                 if let Some(i) = parse_int(s, base) {
                     return Ok(Value::from(i));
                 }
-                parse_float(s).map(|f| Value::from(f as i128))
+                match parse_float(s) {
+                    Ok(f) if !f.is_finite() => {
+                        return Ok(default.unwrap_or_else(|| Value::from(f as i128)));
+                    }
+                    rv => rv.map(|f| Value::from(f as i128)),
+                }
             }
             ValueRepr::Bytes(_) | ValueRepr::Object(_) => Err(Error::new(
                 ErrorKind::InvalidOperation,

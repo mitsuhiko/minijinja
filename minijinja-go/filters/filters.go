@@ -3159,6 +3159,9 @@ func FilterInt(state State, val value.Value, args []value.Value, kwargs map[stri
 		}
 		f, err := parseFloat(s)
 		if err == nil {
+			if hasDefault && (math.IsInf(f, 0) || math.IsNaN(f)) {
+				return def, nil
+			}
 			return floatToInt(f), nil
 		}
 		convErr = mjerrors.NewError(mjerrors.ErrInvalidOperation, err.Error())

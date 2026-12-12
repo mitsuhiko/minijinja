@@ -8,4 +8,5 @@ float: {{ "n/a"|float(1.5) }}, {{ "n/a"|float(default=2) }}, {{ none|float(1.5) 
 none: {{ "12"|int(none, base=none) }}, {{ "ff"|int(none, 16) }}
 whitespace: {{ " 42 "|int }}, {{ "\t-7\n"|int }}, {{ " 0x1f "|int(base=16) }}, {{ " 4.7 "|int }}, {{ " 2.5 "|float }}, {{ " "|int(7) }}
 underscores: {{ "1_000"|int }}, {{ "-1_000_000"|int }}, {{ "ff_ff"|int(base=16) }}, {{ "0x_1f"|int(base=0) }}, {{ "0_0"|int(7, 0) }}, {{ "1_000.5"|int }}, {{ "1_0.2_5"|float }}, {{ "1_0e1_0"|float }}
-bad underscores: {{ "1__0"|int(7) }}, {{ "_1"|int(7) }}, {{ "1_"|int(7) }}, {{ "0_7"|int(7, 0) }}, {{ "_0x1f"|int(7, 0) }}, {{ "1_.5"|float(7.0) }}, {{ "1._5"|float(7.0) }}, {{ "1e_5"|float(7.0) }}, {{ "in_f"|float(7.0) }}
+bad underscores: {{ "1__0"|int(7) }}, {{ "_1"|int(7) }}, {{ "1_"|int(7) }}, {{ "0__7"|int(9, 0) }}, {{ "_0x1f"|int(7, 0) }}, {{ "1_.5"|float(7.0) }}, {{ "1._5"|float(7.0) }}, {{ "1e_5"|float(7.0) }}, {{ "in_f"|float(7.0) }}
+nonfinite fallback: {{ " NaN "|int(7) }}, {{ " -inf "|int(8) }}, {{ "1e4_00"|int(9) }}
