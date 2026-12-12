@@ -124,6 +124,21 @@ Use `{{ super() }}` to include the parent block's content:
 {% endblock %}
 ```
 
+## Optional contrib filters
+
+The `contrib` package provides opt-in `pluralize`, `filesizeformat`,
+`truncate`, `wordcount`, `wordwrap`, and `striptags` filters:
+
+```go
+import "github.com/mitsuhiko/minijinja/minijinja-go/v3/contrib"
+
+// Register them on an environment explicitly.
+contrib.AddToEnvironment(env)
+```
+
+Importing `contrib` does not change the default environment. The individual
+filter functions can also be registered with `env.AddFilter`.
+
 ## Custom Filters and Functions
 
 In addition to the filters supported out of the box, you can register your own ones:
