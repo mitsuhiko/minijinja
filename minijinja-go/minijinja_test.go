@@ -692,6 +692,10 @@ func TestIndentAndTojsonWidthArguments(t *testing.T) {
 		{`{{ "a\nb"|indent("x") }}`, "a\nxb"},
 		{`{{ "a\nb"|indent(width="x", first=true) }}`, "xa\nxb"},
 		{`{{ [1]|tojson(indent=none) }}`, "[1]"},
+		{`{{ [1, 2]|tojson(false) }}`, "[1, 2]"},
+		{`{{ [1, 2]|tojson(true) }}`, "[\n  1,\n  2\n]"},
+		{`{{ [1, 2]|tojson(0) }}`, "[\n1,\n2\n]"},
+		{`{{ {"args": ["one", "two"]}|tojson(indent=0) }}`, "{\n\"args\": [\n\"one\",\n\"two\"\n]\n}"},
 		{`{{ [1]|tojson(indent=2) }}`, "[\n  1\n]"},
 	} {
 		tmpl, err := env.TemplateFromString(test.template)

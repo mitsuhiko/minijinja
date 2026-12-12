@@ -3860,7 +3860,7 @@ func FilterTojson(state State, val value.Value, args []value.Value, kwargs map[s
 	}
 
 	// Check for indent option
-	indent := ""
+	indentWidth := -1 // A zero width still puts each item on its own line.
 	indentArgs := make([]value.Value, 0, 2)
 	if len(args) > 0 {
 		indentArgs = append(indentArgs, args[0])
@@ -3871,20 +3871,20 @@ func FilterTojson(state State, val value.Value, args []value.Value, kwargs map[s
 	for _, i := range indentArgs {
 		if b, ok := i.AsBool(); ok {
 			if b {
-				indent = "  " // 2 spaces for true
+				indentWidth = 2
 			}
 		} else if !i.IsNone() && !i.IsUndefined() {
 			n, err := usizeArg(i)
 			if err != nil {
 				return value.Undefined(), err
 			}
-			indent = strings.Repeat(" ", n)
+			indentWidth = n
 		}
 	}
 
 	var data []byte
-	if indent != "" {
-		data, err = json.MarshalIndent(native, "", indent)
+	if indentWidth >= 0 {
+		data, err = json.MarshalIndent(native, "", strings.Repeat(" ", indentWidth))
 	} else {
 		data, err = json.Marshal(native)
 		data = addCompactJSONSpaces(data)
