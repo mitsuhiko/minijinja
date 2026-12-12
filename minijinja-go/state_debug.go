@@ -92,7 +92,7 @@ func collectReferencedNamesStmt(stmt parser.Stmt, referenced map[string]struct{}
 			collectReferencedNamesExpr(s.Call, referenced)
 		}
 	case *parser.Do:
-		collectReferencedNamesExpr(s.Call, referenced)
+		collectReferencedNamesExpr(s.Expr, referenced)
 	}
 }
 

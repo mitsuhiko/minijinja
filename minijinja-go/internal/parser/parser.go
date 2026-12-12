@@ -1351,14 +1351,22 @@ func (p *Parser) parseSet(span Span) (Stmt, *Error) {
 		return nil, err
 	}
 
+	expr, err := p.parseBlockExpr()
+	if err != nil {
+		return nil, err
+	}
+	return &Set{Target: target, Expr: expr, span: p.expandSpan(span)}, nil
+}
+
+// Both set and do accept an unparenthesized tuple, including a trailing comma.
+func (p *Parser) parseBlockExpr() (Expr, *Error) {
+	tupleSpan := p.currentSpan()
 	expr, err := p.parseExpr()
 	if err != nil {
 		return nil, err
 	}
 
-	// Check for tuple assignment
 	if p.skip(lexer.TokenComma) {
-		tupleSpan := p.currentSpan()
 		items := []Expr{expr}
 		for {
 			if p.matches(lexer.TokenBlockEnd) {
@@ -1376,7 +1384,7 @@ func (p *Parser) parseSet(span Span) (Stmt, *Error) {
 		expr = &Tuple{Items: items, span: p.expandSpan(tupleSpan)}
 	}
 
-	return &Set{Target: target, Expr: expr, span: p.expandSpan(span)}, nil
+	return expr, nil
 }
 
 func (p *Parser) parseFilterChain() (Expr, *Error) {
@@ -1741,17 +1749,14 @@ func (p *Parser) parseCallBlock(span Span) (*CallBlock, *Error) {
 }
 
 func (p *Parser) parseDo() (*Do, *Error) {
-	expr, err := p.parseExpr()
+	if p.matches(lexer.TokenBlockEnd) {
+		return nil, p.syntaxError("unexpected end of block, expected expression")
+	}
+	expr, err := p.parseBlockExpr()
 	if err != nil {
 		return nil, err
 	}
-
-	call, ok := expr.(*Call)
-	if !ok {
-		return nil, p.syntaxError(fmt.Sprintf("expected call expression in do block, got %s", exprDescription(expr)))
-	}
-
-	return &Do{Call: call, CallSpan: call.span}, nil
+	return &Do{Expr: expr}, nil
 }
 
 func exprDescription(e Expr) string {

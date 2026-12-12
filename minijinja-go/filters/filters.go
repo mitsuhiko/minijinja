@@ -182,11 +182,16 @@ func asBigInt(val value.Value) (*big.Int, bool) {
 	return new(big.Int).SetString(val.String(), 10)
 }
 
-// parseFloat parses a float like Rust's `str::parse::<f64>`, which gives an
-// infinity for numbers too large for a float instead of failing.  Unlike
-// strconv.ParseFloat it does not accept underscores or hexadecimal floats but
-// accepts a sign in front of NaN.
+// parseFloat parses a float like Python's float(s) and the Rust version,
+// which give an infinity for numbers too large for a float instead of failing.
+// Unlike strconv.ParseFloat it accepts surrounding whitespace, underscores only
+// between digits and a sign in front of NaN, and no hexadecimal floats.
 func parseFloat(s string) (float64, error) {
+	s = strings.TrimSpace(s)
+	// with misplaced underscores, parsing fails on the underscore below
+	if stripped, ok := stripUnderscores(s, false, isASCIIDigit); ok {
+		s = stripped
+	}
 	unsigned := s
 	if strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-") {
 		unsigned = s[1:]
@@ -202,6 +207,37 @@ func parseFloat(s string) (float64, error) {
 		return f, nil
 	}
 	return f, err
+}
+
+// stripUnderscores removes the underscores that Python accepts in numbers,
+// such as in 1_000.  Every underscore has to be followed by a digit, and
+// preceded by one unless leading allows it at the start.  It returns false if
+// an underscore is misplaced.
+func stripUnderscores(s string, leading bool, isDigit func(byte) bool) (string, bool) {
+	if !strings.Contains(s, "_") {
+		return s, true
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] != '_' {
+			continue
+		}
+		before := leading
+		if i > 0 {
+			before = isDigit(s[i-1])
+		}
+		if !before || i+1 >= len(s) || !isDigit(s[i+1]) {
+			return "", false
+		}
+	}
+	return strings.ReplaceAll(s, "_", ""), true
+}
+
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
+func isASCIIAlnum(b byte) bool {
+	return isASCIIDigit(b) || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 // floatToInt converts a float to an integer like `f as i128` does in Rust:
@@ -670,6 +706,10 @@ func formatPrintfWith(formatStr string, args []value.Value, transform func(value
 				i++
 			}
 			precision = formatStr[precStart:i]
+			if precision == "" {
+				// Like in Python, a dot without digits is a precision of 0.
+				precision = "0"
+			}
 		}
 
 		if i < len(formatStr) && (formatStr[i] == 'h' || formatStr[i] == 'l' || formatStr[i] == 'L') {
@@ -790,6 +830,20 @@ func formatPrintfValue(val value.Value, flags, width, precision string, verb byt
 		}
 		return padding + charStr, nil
 	case 'd', 'i', 'o', 'x', 'X':
+		// Like in Python, 'd' and 'i' truncate floats to integers.
+		if (verb == 'd' || verb == 'i') && val.IsActualFloat() {
+			f, _ := val.AsFloat()
+			switch {
+			case math.IsNaN(f):
+				return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, "cannot convert float NaN to integer")
+			case math.IsInf(f, 0):
+				return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, "cannot convert float infinity to integer")
+			}
+			// Format the truncated value directly to avoid narrowing to int64.
+			f = math.Trunc(f)
+			digits := strconv.FormatFloat(math.Abs(f), 'f', 0, 64)
+			return formatPrintfDigits(digits, "", f < 0, flags, parseFormatNumber(width), parseFormatNumber(precision), location)
+		}
 		i, ok := val.AsInt()
 		if !ok && val.Kind() == value.KindBool {
 			b, _ := val.AsBool()
@@ -803,13 +857,16 @@ func formatPrintfValue(val value.Value, flags, width, precision string, verb byt
 		}
 		return formatPrintfInt(i, flags, parseFormatNumber(width), parseFormatNumber(precision), verb, location)
 	case 'e', 'E', 'f', 'F', 'g', 'G':
-		if f, ok := val.AsFloat(); ok {
-			return fmt.Sprintf(format, f), nil
+		f, ok := val.AsFloat()
+		if !ok {
+			if val.Kind() != value.KindBool {
+				return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("invalid format spec at offset %d", location))
+			}
+			if b, _ := val.AsBool(); b {
+				f = 1
+			}
 		}
-		if i, ok := val.AsInt(); ok {
-			return fmt.Sprintf(format, float64(i)), nil
-		}
-		return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("invalid format spec at offset %d", location))
+		return formatPrintfFloat(f, flags, width, precision, verb, location)
 	default:
 		return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("invalid format spec at offset %d", location))
 	}
@@ -817,10 +874,58 @@ func formatPrintfValue(val value.Value, flags, width, precision string, verb byt
 
 const maxFormatPadding = 1e7
 
-func formatPrintfInt(i int64, flags string, width, precision int, verb byte, location int) (string, error) {
-	if width > maxFormatPadding || precision > maxFormatPadding {
+// formatPrintfFloat formats a float for an 'e', 'E', 'f', 'F', 'g' or 'G'
+// conversion like Python: 'g' and 'G' default to six significant digits
+// rather than to the shortest representation, and infinities and NaN are
+// written "inf" and "nan" ("INF" and "NAN" for the upper case conversions)
+// rather than Go's "+Inf" and "NaN", padded like other numbers.
+func formatPrintfFloat(f float64, flags, width, precision string, verb byte, location int) (string, error) {
+	if !math.IsInf(f, 0) && !math.IsNaN(f) {
+		if precision == "" && (verb == 'g' || verb == 'G') {
+			precision = "6"
+		}
+		format := "%" + flags + width
+		if precision != "" {
+			format += "." + precision
+		}
+		return fmt.Sprintf(format+string(verb), f), nil
+	}
+
+	widthValue := parseFormatNumber(width)
+	if widthValue > maxFormatPadding {
 		return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("format spec at offset %d is too large", location))
 	}
+	text := "inf"
+	if math.IsNaN(f) {
+		text = "nan"
+	}
+	if verb == 'E' || verb == 'F' || verb == 'G' {
+		text = strings.ToUpper(text)
+	}
+	sign := ""
+	switch {
+	case math.IsInf(f, -1):
+		sign = "-"
+	case strings.Contains(flags, "+"):
+		sign = "+"
+	case strings.Contains(flags, " "):
+		sign = " "
+	}
+
+	padding := widthValue - len(sign) - len(text)
+	switch {
+	case padding <= 0:
+		return sign + text, nil
+	case strings.Contains(flags, "-"):
+		return sign + text + strings.Repeat(" ", padding), nil
+	case strings.Contains(flags, "0"):
+		return sign + strings.Repeat("0", padding) + text, nil
+	default:
+		return strings.Repeat(" ", padding) + sign + text, nil
+	}
+}
+
+func formatPrintfInt(i int64, flags string, width, precision int, verb byte, location int) (string, error) {
 	base, prefix := 10, ""
 	switch verb {
 	case 'o':
@@ -835,20 +940,28 @@ func formatPrintfInt(i int64, flags string, width, precision int, verb byte, loc
 	}
 
 	magnitude := uint64(i)
+	if i < 0 {
+		magnitude = -magnitude
+	}
+	digits := strconv.FormatUint(magnitude, base)
+	if verb == 'X' {
+		digits = strings.ToUpper(digits)
+	}
+	return formatPrintfDigits(digits, prefix, i < 0, flags, width, precision, location)
+}
+
+func formatPrintfDigits(digits, prefix string, negative bool, flags string, width, precision, location int) (string, error) {
+	if width > maxFormatPadding || precision > maxFormatPadding {
+		return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("format spec at offset %d is too large", location))
+	}
 	sign := ""
 	switch {
-	case i < 0:
-		magnitude = -magnitude
+	case negative:
 		sign = "-"
 	case strings.Contains(flags, "+"):
 		sign = "+"
 	case strings.Contains(flags, " "):
 		sign = " "
-	}
-
-	digits := strconv.FormatUint(magnitude, base)
-	if verb == 'X' {
-		digits = strings.ToUpper(digits)
 	}
 	if len(digits) < precision {
 		digits = strings.Repeat("0", precision-len(digits)) + digits
@@ -1148,6 +1261,20 @@ func FilterSplit(_ State, val value.Value, args []value.Value, _ map[string]valu
 			parts = strings.Fields(s)
 		} else {
 			parts = splitWhitespaceN(s, maxSplits)
+		}
+	} else if *splitOn == "" {
+		// Match Rust's empty separator, which also splits at both ends.
+		if maxSplits == 1 {
+			parts = []string{s}
+		} else {
+			limit := -1
+			if maxSplits > 1 {
+				limit = maxSplits - 1 // The leading empty string uses one slot.
+			}
+			parts = append([]string{""}, strings.SplitN(s, "", limit)...)
+			if maxSplits <= 0 || len(parts) < maxSplits {
+				parts = append(parts, "")
+			}
 		}
 	} else {
 		if maxSplits <= 0 {
@@ -3123,6 +3250,9 @@ func FilterInt(state State, val value.Value, args []value.Value, kwargs map[stri
 		}
 		f, err := parseFloat(s)
 		if err == nil {
+			if hasDefault && (math.IsInf(f, 0) || math.IsNaN(f)) {
+				return def, nil
+			}
 			return floatToInt(f), nil
 		}
 		convErr = mjerrors.NewError(mjerrors.ErrInvalidOperation, err.Error())
@@ -3135,17 +3265,17 @@ func FilterInt(state State, val value.Value, args []value.Value, kwargs map[stri
 	return value.Undefined(), convErr
 }
 
-// parseIntWithBase parses an integer like Python's int(s, base) does, except
-// that underscores and surrounding whitespace are not accepted.  Like in Rust,
-// the result has to fit into an i128.
+// parseIntWithBase parses an integer like Python's int(s, base) does.  Like
+// in Rust, the result has to fit into an i128.
 func parseIntWithBase(s string, base int64) (*big.Int, bool) {
 	sign := ""
-	digits := s
+	digits := strings.TrimSpace(s)
 	if rest, ok := strings.CutPrefix(digits, "-"); ok {
 		sign, digits = "-", rest
 	} else {
 		digits = strings.TrimPrefix(digits, "+")
 	}
+	unsigned := digits
 	prefixBase := int64(0)
 	if len(digits) >= 2 {
 		switch strings.ToLower(digits[:2]) {
@@ -3163,7 +3293,7 @@ func parseIntWithBase(s string, base int64) (*big.Int, bool) {
 		base, digits = prefixBase, digits[2:]
 	case base == 0:
 		// without a prefix, only zero may start with a 0
-		if strings.HasPrefix(digits, "0") && strings.Trim(digits, "0") != "" {
+		if strings.HasPrefix(digits, "0") && strings.Trim(digits, "0_") != "" {
 			return nil, false
 		}
 		base = 10
@@ -3172,8 +3302,12 @@ func parseIntWithBase(s string, base int64) (*big.Int, bool) {
 	case base < 2 || base > 36:
 		return nil, false
 	}
-	// SetString accepts underscores only with base 0, but it would take a
-	// second sign
+	// an underscore may also directly follow the prefix
+	digits, ok := stripUnderscores(digits, len(digits) < len(unsigned), isASCIIAlnum)
+	if !ok {
+		return nil, false
+	}
+	// SetString would take a second sign
 	if strings.HasPrefix(digits, "+") || strings.HasPrefix(digits, "-") {
 		return nil, false
 	}
@@ -3860,7 +3994,7 @@ func FilterTojson(state State, val value.Value, args []value.Value, kwargs map[s
 	}
 
 	// Check for indent option
-	indent := ""
+	indentWidth := -1 // A zero width still puts each item on its own line.
 	indentArgs := make([]value.Value, 0, 2)
 	if len(args) > 0 {
 		indentArgs = append(indentArgs, args[0])
@@ -3871,20 +4005,20 @@ func FilterTojson(state State, val value.Value, args []value.Value, kwargs map[s
 	for _, i := range indentArgs {
 		if b, ok := i.AsBool(); ok {
 			if b {
-				indent = "  " // 2 spaces for true
+				indentWidth = 2
 			}
 		} else if !i.IsNone() && !i.IsUndefined() {
 			n, err := usizeArg(i)
 			if err != nil {
 				return value.Undefined(), err
 			}
-			indent = strings.Repeat(" ", n)
+			indentWidth = n
 		}
 	}
 
 	var data []byte
-	if indent != "" {
-		data, err = json.MarshalIndent(native, "", indent)
+	if indentWidth >= 0 {
+		data, err = json.MarshalIndent(native, "", strings.Repeat(" ", indentWidth))
 	} else {
 		data, err = json.Marshal(native)
 		data = addCompactJSONSpaces(data)
