@@ -449,9 +449,28 @@ fn test_format_error() {
         eval_err_expr("'missing type: %04' | format('arg')").contains("missing conversion type")
     );
 
-    assert!(eval_err_expr("'missing type: %a' | format('arg')")
-        .contains("invalid conversion type 'a' in format spec"));
+    assert!(eval_err_expr("'invalid type: %y' | format('arg')")
+        .contains("invalid conversion type 'y' in format spec"));
 
     assert!(eval_err_expr("'% %s' | format('arg')")
         .contains("invalid conversion type '%' in format spec"));
+}
+
+#[test]
+fn test_format_repr() {
+    let env = Environment::new();
+    assert_eq!(format_val(&env, "it's", "r"), "\"it's\"");
+    assert_eq!(format_val(&env, "a\nb\\", "r"), "'a\\nb\\\\'");
+    assert_eq!(format_val(&env, 42, "r"), "42");
+    assert_eq!(format_val(&env, 1e16, "r"), "1e+16");
+    assert_eq!(format_val(&env, true, "r"), "True");
+    assert_eq!(format_val(&env, (), "r"), "None");
+    assert_eq!(format_val(&env, vec!["a"], "r"), "['a']");
+    assert_eq!(format_val(&env, "a", "05r"), "  'a'");
+    assert_eq!(format_val(&env, "abc", "-6.2r"), "'a    ");
+    assert_eq!(format_val(&env, "é", "r"), "'é'");
+    assert_eq!(format_val(&env, "é日😀", "a"), "'\\xe9\\u65e5\\U0001f600'");
+    assert_eq!(eval_expr(&env, "'%r' | format(undefined)"), "Undefined");
+    assert_eq!(eval_expr(&env, "'%(x)r' | format({'x': 'y'})"), "'y'");
+    assert_eq!(format_val(&env, -3, "u"), "-3");
 }

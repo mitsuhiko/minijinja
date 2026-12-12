@@ -722,8 +722,12 @@ func formatPrintfWith(formatStr string, args []value.Value, transform func(value
 		verb := formatStr[i]
 		i++
 
-		if !strings.ContainsRune("cdiouxXeEfFgGs", rune(verb)) {
+		if !strings.ContainsRune("cdiuoxXeEfFgGsra", rune(verb)) {
 			return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("invalid format verb '%c'", verb))
+		}
+		// Like in Python, %u is an obsolete alias of %d.
+		if verb == 'u' {
+			verb = 'd'
 		}
 
 		var arg value.Value
@@ -784,6 +788,14 @@ func formatPrintfValue(val value.Value, flags, width, precision string, verb byt
 	format += string(verb)
 
 	switch verb {
+	case 'r', 'a':
+		// Like in Python, %r formats the repr of the value and %a the repr
+		// with non-ASCII characters escaped.  Only integers are zero padded.
+		format = "%" + strings.ReplaceAll(flags, "0", "") + width
+		if precision != "" {
+			format += "." + precision
+		}
+		return fmt.Sprintf(format+"s", pythonRepr(val, verb == 'a')), nil
 	case 's':
 		if val.IsActualInt() {
 			return fmt.Sprintf(format, val.String()), nil
@@ -983,6 +995,38 @@ func formatPrintfDigits(digits, prefix string, negative bool, flags string, widt
 // pythonFloatString formats a float like Python's str() which is what
 // printf-style formatting uses for '%s'.  Unlike the regular float display,
 // this switches to exponent notation outside of 1e-4 <= |f| < 1e16.
+// pythonRepr returns the Python repr of a value as used by %r, or with ascii
+// set, as used by %a.
+func pythonRepr(val value.Value, ascii bool) string {
+	var rv string
+	switch {
+	case val.IsUndefined():
+		rv = "Undefined"
+	case val.IsActualFloat():
+		f, _ := val.AsFloat()
+		rv = pythonFloatString(f)
+	default:
+		rv = val.Repr()
+	}
+	if !ascii {
+		return rv
+	}
+	var b strings.Builder
+	for _, r := range rv {
+		switch {
+		case r < 0x80:
+			b.WriteRune(r)
+		case r <= 0xff:
+			fmt.Fprintf(&b, "\\x%02x", r)
+		case r <= 0xffff:
+			fmt.Fprintf(&b, "\\u%04x", r)
+		default:
+			fmt.Fprintf(&b, "\\U%08x", r)
+		}
+	}
+	return b.String()
+}
+
 func pythonFloatString(f float64) string {
 	switch {
 	case math.IsNaN(f):
