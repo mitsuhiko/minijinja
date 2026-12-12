@@ -701,7 +701,8 @@ func TestTest(state filters.State, val value.Value, _ []value.Value) (bool, erro
 
 // TestSequence checks if a value is a sequence.
 //
-// Returns true if the value is a list/array.
+// Returns true if the value is a list/array, a string, bytes or a map, like
+// in Jinja2.
 //
 // Example:
 //
@@ -712,10 +713,16 @@ func TestTest(state filters.State, val value.Value, _ []value.Value) (bool, erro
 //
 //	{{ [1, 2, 3] is sequence }}
 //	  -> true
+//	{{ "abc" is sequence }}
+//	  -> true
 //	{{ 42 is sequence }}
 //	  -> false
 func TestSequence(_ filters.State, val value.Value, _ []value.Value) (bool, error) {
-	return val.IsUndefined() || val.Kind() == value.KindSeq, nil
+	switch val.Kind() {
+	case value.KindSeq, value.KindString, value.KindBytes, value.KindMap:
+		return true, nil
+	}
+	return val.IsUndefined(), nil
 }
 
 // TestMapping checks if a value is a mapping/dict.
@@ -740,6 +747,8 @@ func TestMapping(_ filters.State, val value.Value, _ []value.Value) (bool, error
 // TestIterable checks if a value can be iterated over.
 //
 // Returns true if the value supports iteration (sequences, maps, strings, etc.).
+// Like in Jinja2, none is not iterable, even though loops and filters treat it
+// as an empty sequence.
 //
 // Example:
 //
@@ -752,8 +761,13 @@ func TestMapping(_ filters.State, val value.Value, _ []value.Value) (bool, error
 //	  -> true
 //	{{ 42 is iterable }}
 //	  -> false
+//	{{ none is iterable }}
+//	  -> false
 func TestIterable(_ filters.State, val value.Value, _ []value.Value) (bool, error) {
-	if val.IsUndefined() || val.IsNone() {
+	if val.IsNone() {
+		return false, nil
+	}
+	if val.IsUndefined() {
 		return true, nil
 	}
 	// host objects are not iterated as they might never end.
