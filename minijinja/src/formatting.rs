@@ -164,8 +164,50 @@ struct FormatSpec {
     precision: Option<usize>,
     ty: Type,
     format_style: FormatStyle,
+    // printf-style `%r` and `%a` format the repr of the value as a string
+    repr: Option<Repr>,
     // offset within the input string where this spec begins
     location: usize,
+}
+
+// The printf-style conversions that format the Python repr of a value.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Repr {
+    // `%r`, like Python's `repr()`
+    Repr,
+    // `%a`, like Python's `ascii()`: the repr with non-ASCII escaped
+    Ascii,
+}
+
+// Returns the Python repr of a value, as used by `%r` and `%a`.
+fn python_repr(val: &Value, repr: Repr) -> String {
+    use std::fmt::Write as _;
+    let rv = if val.is_undefined() {
+        "Undefined".to_string()
+    } else if let (ValueKind::Number, Ok(fp), false) =
+        (val.kind(), f64::try_from(val.clone()), val.is_integer())
+    {
+        python_float_str(fp)
+    } else {
+        format!("{val:?}")
+    };
+    if repr == Repr::Repr || rv.is_ascii() {
+        return rv;
+    }
+    let mut escaped = String::with_capacity(rv.len());
+    for c in rv.chars() {
+        let codepoint = c as u32;
+        if codepoint < 0x80 {
+            escaped.push(c);
+        } else if codepoint <= 0xff {
+            write!(escaped, "\\x{codepoint:02x}").unwrap();
+        } else if codepoint <= 0xffff {
+            write!(escaped, "\\u{codepoint:04x}").unwrap();
+        } else {
+            write!(escaped, "\\U{codepoint:08x}").unwrap();
+        }
+    }
+    escaped
 }
 
 // Formats a float like Python's `str()`: the shortest representation that
@@ -193,7 +235,9 @@ fn python_float_str(val: f64) -> String {
 impl FormatSpec {
     // Format the given value according to this spec
     fn format(&self, val: &Value) -> Result<String, Error> {
-        if let Ok(boolean) = bool::try_from(val.clone()) {
+        if let Some(repr) = self.repr {
+            self.format_str(python_repr(val, repr))
+        } else if let Ok(boolean) = bool::try_from(val.clone()) {
             self.format_bool(boolean)
         } else if let Some((number, is_negative)) = Self::cast_to_abs_integer(val) {
             self.format_integer(number, is_negative)
@@ -1051,6 +1095,7 @@ fn parse_type(cursor: &mut Cursor, style: FormatStyle) -> Result<Type, Error> {
         Some(b'b') if FormatStyle::StrFormat == style => Type::Binary,
         Some(b'd') => Type::Decimal,
         Some(b'i') if FormatStyle::Printf == style => Type::Decimal,
+        Some(b'u') if FormatStyle::Printf == style => Type::Decimal,
         Some(b'e') => Type::LowerE,
         Some(b'E') => Type::UpperE,
         Some(b'f') => Type::LowerF,
@@ -1206,7 +1251,17 @@ mod printf_style {
 
         // length modifier is ignored in Python
         parse_len_modifier(cursor);
-        let ty = ok!(parse_type(cursor, FormatStyle::Printf));
+        let repr = if cursor.advance_if(b'r') {
+            Some(Repr::Repr)
+        } else if cursor.advance_if(b'a') {
+            Some(Repr::Ascii)
+        } else {
+            None
+        };
+        let ty = match repr {
+            Some(_) => Type::String,
+            None => ok!(parse_type(cursor, FormatStyle::Printf)),
+        };
         Ok(FormatSpec {
             fill_align,
             print_sign,
@@ -1218,6 +1273,7 @@ mod printf_style {
             precision,
             ty,
             format_style: FormatStyle::Printf,
+            repr,
             location,
         })
     }
@@ -1357,6 +1413,7 @@ mod str_format_style {
                 precision: None,
                 ty: Type::Default,
                 format_style: FormatStyle::StrFormat,
+                repr: None,
                 location,
             }
         };
@@ -1529,6 +1586,7 @@ mod str_format_style {
             precision,
             ty,
             format_style: FormatStyle::StrFormat,
+            repr: None,
             location,
         })
     }
