@@ -670,6 +670,10 @@ func formatPrintfWith(formatStr string, args []value.Value, transform func(value
 				i++
 			}
 			precision = formatStr[precStart:i]
+			if precision == "" {
+				// Like in Python, a dot without digits is a precision of 0.
+				precision = "0"
+			}
 		}
 
 		if i < len(formatStr) && (formatStr[i] == 'h' || formatStr[i] == 'l' || formatStr[i] == 'L') {
@@ -803,19 +807,73 @@ func formatPrintfValue(val value.Value, flags, width, precision string, verb byt
 		}
 		return formatPrintfInt(i, flags, parseFormatNumber(width), parseFormatNumber(precision), verb, location)
 	case 'e', 'E', 'f', 'F', 'g', 'G':
-		if f, ok := val.AsFloat(); ok {
-			return fmt.Sprintf(format, f), nil
+		f, ok := val.AsFloat()
+		if !ok {
+			if val.Kind() != value.KindBool {
+				return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("invalid format spec at offset %d", location))
+			}
+			if b, _ := val.AsBool(); b {
+				f = 1
+			}
 		}
-		if i, ok := val.AsInt(); ok {
-			return fmt.Sprintf(format, float64(i)), nil
-		}
-		return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("invalid format spec at offset %d", location))
+		return formatPrintfFloat(f, flags, width, precision, verb, location)
 	default:
 		return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("invalid format spec at offset %d", location))
 	}
 }
 
 const maxFormatPadding = 1e7
+
+// formatPrintfFloat formats a float for an 'e', 'E', 'f', 'F', 'g' or 'G'
+// conversion like Python: 'g' and 'G' default to six significant digits
+// rather than to the shortest representation, and infinities and NaN are
+// written "inf" and "nan" ("INF" and "NAN" for the upper case conversions)
+// rather than Go's "+Inf" and "NaN", padded like other numbers.
+func formatPrintfFloat(f float64, flags, width, precision string, verb byte, location int) (string, error) {
+	if !math.IsInf(f, 0) && !math.IsNaN(f) {
+		if precision == "" && (verb == 'g' || verb == 'G') {
+			precision = "6"
+		}
+		format := "%" + flags + width
+		if precision != "" {
+			format += "." + precision
+		}
+		return fmt.Sprintf(format+string(verb), f), nil
+	}
+
+	widthValue := parseFormatNumber(width)
+	if widthValue > maxFormatPadding {
+		return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("format spec at offset %d is too large", location))
+	}
+	text := "inf"
+	if math.IsNaN(f) {
+		text = "nan"
+	}
+	if verb == 'E' || verb == 'F' || verb == 'G' {
+		text = strings.ToUpper(text)
+	}
+	sign := ""
+	switch {
+	case math.IsInf(f, -1):
+		sign = "-"
+	case strings.Contains(flags, "+"):
+		sign = "+"
+	case strings.Contains(flags, " "):
+		sign = " "
+	}
+
+	padding := widthValue - len(sign) - len(text)
+	switch {
+	case padding <= 0:
+		return sign + text, nil
+	case strings.Contains(flags, "-"):
+		return sign + text + strings.Repeat(" ", padding), nil
+	case strings.Contains(flags, "0"):
+		return sign + strings.Repeat("0", padding) + text, nil
+	default:
+		return strings.Repeat(" ", padding) + sign + text, nil
+	}
+}
 
 func formatPrintfInt(i int64, flags string, width, precision int, verb byte, location int) (string, error) {
 	if width > maxFormatPadding || precision > maxFormatPadding {
