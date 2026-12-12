@@ -1351,14 +1351,22 @@ func (p *Parser) parseSet(span Span) (Stmt, *Error) {
 		return nil, err
 	}
 
+	expr, err := p.parseBlockExpr()
+	if err != nil {
+		return nil, err
+	}
+	return &Set{Target: target, Expr: expr, span: p.expandSpan(span)}, nil
+}
+
+// Both set and do accept an unparenthesized tuple, including a trailing comma.
+func (p *Parser) parseBlockExpr() (Expr, *Error) {
+	tupleSpan := p.currentSpan()
 	expr, err := p.parseExpr()
 	if err != nil {
 		return nil, err
 	}
 
-	// Check for tuple assignment
 	if p.skip(lexer.TokenComma) {
-		tupleSpan := p.currentSpan()
 		items := []Expr{expr}
 		for {
 			if p.matches(lexer.TokenBlockEnd) {
@@ -1376,7 +1384,7 @@ func (p *Parser) parseSet(span Span) (Stmt, *Error) {
 		expr = &Tuple{Items: items, span: p.expandSpan(tupleSpan)}
 	}
 
-	return &Set{Target: target, Expr: expr, span: p.expandSpan(span)}, nil
+	return expr, nil
 }
 
 func (p *Parser) parseFilterChain() (Expr, *Error) {
@@ -1741,41 +1749,12 @@ func (p *Parser) parseCallBlock(span Span) (*CallBlock, *Error) {
 }
 
 func (p *Parser) parseDo() (*Do, *Error) {
-	// Jinja2 uses parse_tuple here, so a conditional or a comma-separated
-	// list of expressions is valid. A trailing comma makes a one-item tuple.
-	span := p.currentSpan()
-	var items []Expr
-	isTuple := false
-
-	for {
-		if len(items) > 0 {
-			if _, err := p.expect(lexer.TokenComma, "`,`"); err != nil {
-				return nil, err
-			}
-		}
-		if p.matches(lexer.TokenBlockEnd) {
-			break
-		}
-		expr, err := p.parseExpr()
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, expr)
-		if p.matches(lexer.TokenComma) {
-			isTuple = true
-		} else {
-			break
-		}
-	}
-
-	var expr Expr
-	if !isTuple && len(items) == 1 {
-		expr = items[0]
-	} else if len(items) == 0 {
-		// Without parentheses, an empty tuple is not an expression.
+	if p.matches(lexer.TokenBlockEnd) {
 		return nil, p.syntaxError("unexpected end of block, expected expression")
-	} else {
-		expr = &Tuple{Items: items, span: p.expandSpan(span)}
+	}
+	expr, err := p.parseBlockExpr()
+	if err != nil {
+		return nil, err
 	}
 	return &Do{Expr: expr}, nil
 }
