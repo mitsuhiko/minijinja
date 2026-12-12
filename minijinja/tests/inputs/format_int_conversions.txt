@@ -8,3 +8,4 @@ bool: {{ "%d|%i|%x|%#o"|format(true, true, false, true) }}
 precision: {{ "%.3d|%08.3d|%-6.3i|%+.3d|%#.3o|%#8.3x|%.0d|%.3d"|format(3, 3, 3, 3, 8, 10, 0, true) }}
 float: {{ "%d|%i|%5d|%-5d|%05d|%+d|%.3d|%d|%d"|format(3.9, -3.9, 2.5, 2.5, -2.5, 3.0, 3.9, -0.5, 1e15) }}
 float named: {{ "%(n)d items"|format(n=7.9) }}
+float large: {{ "%d|%i|%+.3d"|format(1e30, -1e45, -0.5) }}

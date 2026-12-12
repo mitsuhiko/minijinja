@@ -459,7 +459,7 @@ impl FormatSpec {
             ""
         };
 
-        let mut number = match self.ty {
+        let number = match self.ty {
             Type::Binary => ok!(self.group_binary_num(format!("{val:b}"))),
             Type::Octal => ok!(self.group_binary_num(format!("{val:o}"))),
             Type::LowerHex => ok!(self.group_binary_num(format!("{val:x}"))),
@@ -549,6 +549,10 @@ impl FormatSpec {
             }
         };
 
+        Ok(self.format_integer_digits(number, sign))
+    }
+
+    fn format_integer_digits(&self, mut number: String, sign: &str) -> String {
         // In printf-style, the precision is the minimum number of digits.
         if let (
             FormatStyle::Printf,
@@ -559,7 +563,7 @@ impl FormatSpec {
             number.insert_str(0, &"0".repeat(precision.saturating_sub(number.len())));
         }
 
-        Ok(self.format_number(&number, sign))
+        self.format_number(&number, sign)
     }
 
     fn format_float(&self, val: f64) -> Result<String, Error> {
@@ -689,14 +693,12 @@ impl FormatSpec {
                         format!("cannot convert float {name} to integer"),
                     ));
                 }
-                // `as` saturates, so check the range first
-                if val.abs() >= 2f64.powi(128) {
-                    return Err(Error::new(
-                        ErrorKind::InvalidOperation,
-                        "float is too large to be formatted in decimal format ('d')",
-                    ));
+                // Truncation to zero discards the sign. Format other values
+                // directly so even integers larger than u128 remain exact.
+                if val == 0.0 {
+                    return self.format_integer(0, false);
                 }
-                self.format_integer(val.abs() as u128, val < 0.0)
+                Ok(self.format_integer_digits(format!("{:.0}", val.abs()), sign))
             }
             Type::Binary
             | Type::Octal

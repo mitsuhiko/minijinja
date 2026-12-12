@@ -799,7 +799,10 @@ func formatPrintfValue(val value.Value, flags, width, precision string, verb byt
 			case math.IsInf(f, 0):
 				return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, "cannot convert float infinity to integer")
 			}
-			val = value.FromFloat(math.Trunc(f))
+			// Format the truncated value directly to avoid narrowing to int64.
+			f = math.Trunc(f)
+			digits := strconv.FormatFloat(math.Abs(f), 'f', 0, 64)
+			return formatPrintfDigits(digits, "", f < 0, flags, parseFormatNumber(width), parseFormatNumber(precision), location)
 		}
 		i, ok := val.AsInt()
 		if !ok && val.Kind() == value.KindBool {
@@ -829,9 +832,6 @@ func formatPrintfValue(val value.Value, flags, width, precision string, verb byt
 const maxFormatPadding = 1e7
 
 func formatPrintfInt(i int64, flags string, width, precision int, verb byte, location int) (string, error) {
-	if width > maxFormatPadding || precision > maxFormatPadding {
-		return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("format spec at offset %d is too large", location))
-	}
 	base, prefix := 10, ""
 	switch verb {
 	case 'o':
@@ -846,20 +846,28 @@ func formatPrintfInt(i int64, flags string, width, precision int, verb byte, loc
 	}
 
 	magnitude := uint64(i)
+	if i < 0 {
+		magnitude = -magnitude
+	}
+	digits := strconv.FormatUint(magnitude, base)
+	if verb == 'X' {
+		digits = strings.ToUpper(digits)
+	}
+	return formatPrintfDigits(digits, prefix, i < 0, flags, width, precision, location)
+}
+
+func formatPrintfDigits(digits, prefix string, negative bool, flags string, width, precision, location int) (string, error) {
+	if width > maxFormatPadding || precision > maxFormatPadding {
+		return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("format spec at offset %d is too large", location))
+	}
 	sign := ""
 	switch {
-	case i < 0:
-		magnitude = -magnitude
+	case negative:
 		sign = "-"
 	case strings.Contains(flags, "+"):
 		sign = "+"
 	case strings.Contains(flags, " "):
 		sign = " "
-	}
-
-	digits := strconv.FormatUint(magnitude, base)
-	if verb == 'X' {
-		digits = strings.ToUpper(digits)
 	}
 	if len(digits) < precision {
 		digits = strings.Repeat("0", precision-len(digits)) + digits

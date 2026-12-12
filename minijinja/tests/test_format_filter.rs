@@ -251,8 +251,6 @@ fn test_format_float_in_decimal() {
     );
     assert!(eval_err_expr("'%i' | format('-inf'|float)")
         .contains("cannot convert float infinity to integer"));
-    assert!(eval_err_expr("'%d' | format(1e300)")
-        .contains("float is too large to be formatted in decimal format ('d')"));
 }
 
 #[test]
