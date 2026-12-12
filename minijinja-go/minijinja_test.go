@@ -771,6 +771,34 @@ func TestPositionalSortArgumentErrors(t *testing.T) {
 	}
 }
 
+func TestKeywordArgumentErrors(t *testing.T) {
+	env := NewEnvironment()
+
+	// Like in Rust, an argument passed both by position and by keyword,
+	// unknown keyword arguments and a missing count fail.
+	for _, test := range []struct {
+		template string
+		message  string
+	}{
+		{`{{ x|default(1, default_value=2) }}`, "unknown keyword argument 'default_value'"},
+		{`{{ x|default(1, true, boolean=true) }}`, "unknown keyword argument 'boolean'"},
+		{`{{ x|default(1, foo=2) }}`, "unknown keyword argument 'foo'"},
+		{`{{ [1]|batch(2, linecount=2) }}`, "unknown keyword argument 'linecount'"},
+		{`{{ [1]|batch(fill_with=0) }}`, "missing argument"},
+		{`{{ [1]|slice(slices=2, foo=1) }}`, "unknown keyword argument 'foo'"},
+		{`{{ "x"|trim("x", chars="x") }}`, "unknown keyword argument 'chars'"},
+	} {
+		tmpl, err := env.TemplateFromString(test.template)
+		if err != nil {
+			t.Fatalf("parse error for %q: %v", test.template, err)
+		}
+		_, err = tmpl.Render(nil)
+		if err == nil || !strings.Contains(err.Error(), test.message) {
+			t.Errorf("%q: expected error containing %q, got %v", test.template, test.message, err)
+		}
+	}
+}
+
 func TestNumberTestsBeyondInt64(t *testing.T) {
 	env := NewEnvironment()
 
@@ -1502,13 +1530,13 @@ func TestSliceLikeRust(t *testing.T) {
 	}
 }
 
-func TestSliceRejectsKeywordArguments(t *testing.T) {
+func TestSliceRejectsUnknownKeywordArguments(t *testing.T) {
 	for _, behavior := range []UndefinedBehavior{UndefinedLenient, UndefinedStrict, UndefinedSemiStrict} {
 		env := NewEnvironment()
 		env.SetUndefinedBehavior(behavior)
 		for _, source := range []string{
 			`{{ [1, 2, 3]|slice(2, foo=1) }}`,
-			`{{ [1, 2, 3]|slice(2, fill_with=0) }}`,
+			`{{ [1, 2, 3]|slice(2, 0, fill_with=0) }}`,
 			`{{ [1, 2, 3]|slice(2, 0, foo=1) }}`,
 			`{{ [1, 2, 3]|slice(count=2) }}`,
 		} {

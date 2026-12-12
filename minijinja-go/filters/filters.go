@@ -425,17 +425,22 @@ func isTitleWordSeparator(r rune) bool {
 //	  -> "hello"
 //	{{ "xxxhelloxxx"|trim("x") }}
 //	  -> "hello"
-func FilterTrim(state State, val value.Value, args []value.Value, _ map[string]value.Value) (value.Value, error) {
+func FilterTrim(state State, val value.Value, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
 	s, err := stringInput(state, val)
+	if err != nil {
+		return value.Undefined(), err
+	}
+	// Like in Jinja2, chars can also be passed as a keyword argument.
+	params, err := filterParams(args, kwargs, "chars")
 	if err != nil {
 		return value.Undefined(), err
 	}
 	// Like in Rust, a chars argument that is not a string is converted to its
 	// string representation, while none and undefined trim whitespace.
-	if len(args) > 0 && !args[0].IsNone() && !args[0].IsUndefined() {
-		chars, ok := args[0].AsString()
+	if charsArg, ok := params["chars"]; ok {
+		chars, ok := charsArg.AsString()
 		if !ok {
-			chars = args[0].String()
+			chars = charsArg.String()
 		}
 		return preserveSafety(val, strings.Trim(s, chars)), nil
 	}
@@ -1019,30 +1024,46 @@ func pythonFloatString(f float64) string {
 //	{{ ""|default("empty", true) }}
 //	  -> "empty"
 func FilterDefault(_ State, val value.Value, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
-	if len(kwargs) > 0 {
-		return value.Undefined(), mjerrors.NewError(mjerrors.ErrTooManyArguments, "too many keyword arguments")
+	if len(args) > 2 {
+		return value.Undefined(), mjerrors.NewError(mjerrors.ErrTooManyArguments, "too many arguments")
+	}
+	// Like in Jinja2, the arguments can also be passed as the default_value
+	// and boolean keyword arguments.  Unlike for other filters a positional
+	// none is a real default value, so it is not dropped here.
+	defaultValue := value.FromString("")
+	if len(args) > 0 {
+		defaultValue = args[0]
+	}
+	var boolArg value.Value
+	hasBool := len(args) > 1
+	if hasBool {
+		boolArg = args[1]
+	}
+	for name, arg := range kwargs {
+		switch {
+		case name == "default_value" && len(args) < 1:
+			defaultValue = arg
+		case name == "boolean" && len(args) < 2:
+			boolArg, hasBool = arg, true
+		default:
+			return value.Undefined(), mjerrors.NewError(mjerrors.ErrTooManyArguments, fmt.Sprintf("unknown keyword argument '%s'", name))
+		}
 	}
 
 	if val.IsUndefined() {
-		if len(args) > 0 {
-			return args[0], nil
-		}
-		return value.FromString(""), nil
+		return defaultValue, nil
 	}
 
 	// Check boolean flag for empty check
 	checkBool := false
-	if len(args) > 1 {
-		if b, ok := args[1].AsBool(); ok {
+	if hasBool {
+		if b, ok := boolArg.AsBool(); ok {
 			checkBool = b
 		}
 	}
 
 	if checkBool && !val.IsTrue() {
-		if len(args) > 0 {
-			return args[0], nil
-		}
-		return value.FromString(""), nil
+		return defaultValue, nil
 	}
 
 	return val, nil
@@ -2190,17 +2211,17 @@ func FilterBatch(state State, val value.Value, args []value.Value, kwargs map[st
 		return value.Undefined(), mjerrors.NewError(mjerrors.ErrInvalidOperation, "cannot batch non-iterable")
 	}
 
-	if len(kwargs) > 0 {
-		return value.Undefined(), mjerrors.NewError(mjerrors.ErrTooManyArguments, "too many keyword arguments")
+	// Like in Jinja2, the arguments can also be passed by keyword.
+	params, err := filterParams(args, kwargs, "linecount", "fill_with")
+	if err != nil {
+		return value.Undefined(), err
 	}
-	if len(args) == 0 {
+	countArg, hasCount := params["linecount"]
+	if !hasCount {
 		return value.Undefined(), mjerrors.NewError(mjerrors.ErrMissingArgument, "missing argument")
 	}
-	if len(args) > 2 {
-		return value.Undefined(), mjerrors.NewError(mjerrors.ErrTooManyArguments, "too many arguments")
-	}
-	c, ok := args[0].AsInt()
-	if b, isBool := args[0].AsBool(); isBool {
+	c, ok := countArg.AsInt()
+	if b, isBool := countArg.AsBool(); isBool {
 		c, ok = 0, true
 		if b {
 			c = 1
@@ -2216,8 +2237,8 @@ func FilterBatch(state State, val value.Value, args []value.Value, kwargs map[st
 
 	// Like in Rust and Jinja2, none counts as no fill value.
 	var fillWith *value.Value
-	if len(args) > 1 && !args[1].IsNone() && !args[1].IsUndefined() {
-		fillWith = &args[1]
+	if fill, ok := params["fill_with"]; ok {
+		fillWith = &fill
 	}
 
 	var result []value.Value
@@ -2274,17 +2295,17 @@ func FilterSlice(state State, val value.Value, args []value.Value, kwargs map[st
 		return value.Undefined(), mjerrors.NewError(mjerrors.ErrInvalidOperation, "cannot slice non-iterable")
 	}
 
-	if len(kwargs) > 0 {
-		return value.Undefined(), mjerrors.NewError(mjerrors.ErrTooManyArguments, "too many keyword arguments")
+	// Like in Jinja2, the arguments can also be passed by keyword.
+	params, err := filterParams(args, kwargs, "slices", "fill_with")
+	if err != nil {
+		return value.Undefined(), err
 	}
-	if len(args) == 0 {
+	countArg, hasCount := params["slices"]
+	if !hasCount {
 		return value.Undefined(), mjerrors.NewError(mjerrors.ErrMissingArgument, "missing argument")
 	}
-	if len(args) > 2 {
-		return value.Undefined(), mjerrors.NewError(mjerrors.ErrTooManyArguments, "too many arguments")
-	}
-	c, ok := args[0].AsInt()
-	if b, isBool := args[0].AsBool(); isBool {
+	c, ok := countArg.AsInt()
+	if b, isBool := countArg.AsBool(); isBool {
 		c, ok = 0, true
 		if b {
 			c = 1
@@ -2301,8 +2322,8 @@ func FilterSlice(state State, val value.Value, args []value.Value, kwargs map[st
 	// Like in Rust and Jinja2, none counts as no fill value, and every slice
 	// without an extra item gets the fill value appended.
 	var fillWith *value.Value
-	if len(args) > 1 && !args[1].IsNone() && !args[1].IsUndefined() {
-		fillWith = &args[1]
+	if fill, ok := params["fill_with"]; ok {
+		fillWith = &fill
 	}
 
 	// every slice is a new list

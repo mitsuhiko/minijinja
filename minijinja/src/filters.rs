@@ -810,6 +810,21 @@ mod builtins {
         value.preserve_safety(output)
     }
 
+    /// Registered form of [`trim`] that, like in Jinja2, also takes the
+    /// characters as the `chars` keyword argument.
+    pub(crate) fn trim_with_kwargs(
+        value: StringInput<'_>,
+        chars: Option<Cow<'_, str>>,
+        kwargs: Kwargs,
+    ) -> Result<Value, Error> {
+        let chars = match chars {
+            Some(chars) => Some(chars),
+            None => ok!(kwargs.get::<Option<String>>("chars")).map(Cow::Owned),
+        };
+        ok!(kwargs.assert_all_used());
+        Ok(trim(value, chars))
+    }
+
     /// Joins a sequence by a character
     ///
     /// The separator is passed as the first argument or as `d`.  The
@@ -1031,6 +1046,40 @@ mod builtins {
         } else {
             Ok(value.clone())
         }
+    }
+
+    /// Registered form of [`default`] that, like in Jinja2, also takes the
+    /// arguments as `default_value` and `boolean` keyword arguments.
+    pub(crate) fn default_with_kwargs(
+        state: &State,
+        value: &Value,
+        args: Rest<ValueOrKwargs>,
+    ) -> Result<Value, Error> {
+        let mut args = args.into_values();
+        let kwargs = match args.last().and_then(Kwargs::extract) {
+            Some(kwargs) => kwargs,
+            None => return default(state, value, Rest(args)),
+        };
+        args.pop();
+        if args.len() > 2 {
+            return Err(Error::from(ErrorKind::TooManyArguments));
+        }
+        // unlike for other filters a positional none is a real default value,
+        // so only the number of positional arguments decides what was given.
+        if args.is_empty() {
+            args.push(if kwargs.has("default_value") {
+                ok!(kwargs.get::<Value>("default_value"))
+            } else {
+                Value::from("")
+            });
+        }
+        if args.len() == 1 {
+            if let Some(lax) = ok!(kwargs.get::<Option<Value>>("boolean")) {
+                args.push(lax);
+            }
+        }
+        ok!(kwargs.assert_all_used());
+        default(state, value, Rest(args))
     }
 
     /// Returns the absolute value of a number.
@@ -1920,6 +1969,55 @@ mod builtins {
         }
 
         Ok(Value::from(rv))
+    }
+
+    /// Resolves the count and fill value of [`slice`] and [`batch`] from
+    /// positional or, like in Jinja2, keyword arguments.
+    fn count_and_fill(
+        count: Option<usize>,
+        fill_with: Option<Value>,
+        kwargs: &Kwargs,
+        count_name: &str,
+    ) -> Result<(usize, Option<Value>), Error> {
+        let count = match count {
+            Some(count) => Some(count),
+            None => ok!(kwargs.get::<Option<usize>>(count_name)),
+        };
+        let fill_with = match fill_with {
+            Some(fill_with) => Some(fill_with),
+            None => ok!(kwargs.get::<Option<Value>>("fill_with")),
+        };
+        ok!(kwargs.assert_all_used());
+        match count {
+            Some(count) => Ok((count, fill_with)),
+            None => Err(Error::from(ErrorKind::MissingArgument)),
+        }
+    }
+
+    /// Registered form of [`slice`] that, like in Jinja2, also takes the
+    /// arguments as `slices` and `fill_with` keyword arguments.
+    pub(crate) fn slice_with_kwargs(
+        state: &State,
+        value: Value,
+        count: Option<usize>,
+        fill_with: Option<Value>,
+        kwargs: Kwargs,
+    ) -> Result<Value, Error> {
+        let (count, fill_with) = ok!(count_and_fill(count, fill_with, &kwargs, "slices"));
+        slice(state, value, count, fill_with)
+    }
+
+    /// Registered form of [`batch`] that, like in Jinja2, also takes the
+    /// arguments as `linecount` and `fill_with` keyword arguments.
+    pub(crate) fn batch_with_kwargs(
+        state: &State,
+        value: Value,
+        count: Option<usize>,
+        fill_with: Option<Value>,
+        kwargs: Kwargs,
+    ) -> Result<Value, Error> {
+        let (count, fill_with) = ok!(count_and_fill(count, fill_with, &kwargs, "linecount"));
+        batch(state, value, count, fill_with)
     }
 
     /// Dumps a value to JSON.

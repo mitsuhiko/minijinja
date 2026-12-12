@@ -876,6 +876,41 @@ fn test_positional_sort_args_errors() {
 }
 
 #[test]
+fn test_keyword_args_errors() {
+    let env = Environment::new();
+    for (source, err) in [
+        (
+            r#"{{ x|default(1, default_value=2) }}"#,
+            "unknown keyword argument 'default_value'",
+        ),
+        (
+            r#"{{ x|default(1, true, boolean=true) }}"#,
+            "unknown keyword argument 'boolean'",
+        ),
+        (
+            r#"{{ x|default(1, foo=2) }}"#,
+            "unknown keyword argument 'foo'",
+        ),
+        (
+            r#"{{ [1]|batch(2, linecount=2) }}"#,
+            "unknown keyword argument 'linecount'",
+        ),
+        (r#"{{ [1]|batch(fill_with=0) }}"#, "missing argument"),
+        (
+            r#"{{ [1]|slice(slices=2, foo=1) }}"#,
+            "unknown keyword argument 'foo'",
+        ),
+        (
+            r#"{{ "x"|trim("x", chars="x") }}"#,
+            "unknown keyword argument 'chars'",
+        ),
+    ] {
+        let rv = env.render_str(source, ()).unwrap_err();
+        assert!(rv.to_string().contains(err), "{source}: {rv}");
+    }
+}
+
+#[test]
 fn test_case_conversions() {
     let env = Environment::new();
     let mut state = env.empty_state();

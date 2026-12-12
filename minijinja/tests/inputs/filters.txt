@@ -61,6 +61,7 @@ reverse-map: {{ map|reverse|list }}
 reverse-map-twice: {% set r = map|reverse %}{{ r|list }}{{ r|list }}
 trim: |{{ word_with_spaces|trim }}|
 trim-bird: {{ word|trim("Bd") }}
+trim-keyword: {{ word|trim(chars="Bd") }}
 join-default: {{ list|join }}
 join-pipe: {{ list|join("|") }}
 join_string: {{ word|join('-') }}
@@ -68,6 +69,7 @@ join-empty-strings: {{ [undefined, "", "blub", "", undefined, 42]|join('|') }}
 default: {{ undefined|default == "" }}
 default-value: {{ undefined|default(42) }}
 default-value-falsy: {{ ""|default("b", true) }}
+default-keyword: {{ undefined|default(default_value=42) }} {{ ""|default("b", boolean=true) }} {{ ""|d(boolean=true, default_value="c") }} {{ undefined|default(default_value=none) is none }}
 d: {{ undefined|d == "" }}
 d-value: {{ undefined|d(42) }}
 first-list: {{ list|first }}
@@ -105,8 +107,10 @@ urlencode-kv: {{ dict(a="x y", b=2, c=3, d=None)|urlencode }}
 urlencode-tilde: {{ "~user/a~b"|urlencode }} {{ {"k~": "v~"}|urlencode }}
 batch: {{ range(10)|batch(3) }}
 batch-fill: {{ range(10)|batch(3, '-') }}
+batch-keyword: {{ range(10)|batch(linecount=3) }} {{ range(10)|batch(3, fill_with='-') }}
 slice: {{ range(10)|slice(3) }}
 slice-fill: {{ range(10)|slice(3, '-') }}
+slice-keyword: {{ range(10)|slice(slices=3) }} {{ range(10)|slice(3, fill_with='-') }}
 items: {{ dict(a=1)|items }}
 indent: {{ "foo\nbar\nbaz"|indent(2)|tojson }}
 indent-first-line: {{ "foo\nbar\nbaz"|indent(2, true)|tojson }}

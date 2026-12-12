@@ -96,12 +96,21 @@ fn build_builtin_filters() -> BTreeMap<Cow<'static, str>, Value> {
             "reverse".into(),
             Value::from_function(filters::reverse_fueled),
         );
-        rv.insert("trim".into(), Value::from_function(filters::trim));
+        rv.insert(
+            "trim".into(),
+            Value::from_function(filters::trim_with_kwargs),
+        );
         rv.insert("join".into(), Value::from_function(filters::join));
         rv.insert("split".into(), Value::from_function(filters::split));
         rv.insert("lines".into(), Value::from_function(filters::lines));
-        rv.insert("default".into(), Value::from_function(filters::default));
-        rv.insert("d".into(), Value::from_function(filters::default));
+        rv.insert(
+            "default".into(),
+            Value::from_function(filters::default_with_kwargs),
+        );
+        rv.insert(
+            "d".into(),
+            Value::from_function(filters::default_with_kwargs),
+        );
         rv.insert("round".into(), Value::from_function(filters::round));
         rv.insert("abs".into(), Value::from_function(filters::abs));
         rv.insert("int".into(), Value::from_function(filters::int));
@@ -128,8 +137,14 @@ fn build_builtin_filters() -> BTreeMap<Cow<'static, str>, Value> {
         rv.insert("list".into(), Value::from_function(filters::list));
         rv.insert("string".into(), Value::from_function(filters::string));
         rv.insert("bool".into(), Value::from_function(filters::bool));
-        rv.insert("batch".into(), Value::from_function(filters::batch));
-        rv.insert("slice".into(), Value::from_function(filters::slice));
+        rv.insert(
+            "batch".into(),
+            Value::from_function(filters::batch_with_kwargs),
+        );
+        rv.insert(
+            "slice".into(),
+            Value::from_function(filters::slice_with_kwargs),
+        );
         rv.insert("sum".into(), Value::from_function(filters::sum));
         rv.insert(
             "indent".into(),
