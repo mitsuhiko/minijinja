@@ -1079,30 +1079,29 @@ impl<'a> Parser<'a> {
         } else {
             expect_token!(self, Token::Assign, "assignment operator");
 
-            // Parse RHS - single expression or comma-separated tuple
-            let expr = ok!(self.parse_expr());
-            let expr = if skip_token!(self, Token::Comma) {
-                let span = self.stream.current_span();
-                let mut items = vec![expr];
-                loop {
-                    if matches_token!(self, Token::BlockEnd) {
-                        break;
-                    }
-                    items.push(ok!(self.parse_expr()));
-                    if !skip_token!(self, Token::Comma) {
-                        break;
-                    }
-                }
-                ast::Expr::Tuple(Spanned::new(
-                    ast::Tuple { items },
-                    self.stream.expand_span(span),
-                ))
-            } else {
-                expr
-            };
-
+            let expr = ok!(self.parse_block_expr());
             Ok(SetParseResult::Set(ast::Set { target, expr }))
         }
+    }
+
+    // Both `set` and `do` accept an unparenthesized tuple, including a trailing comma.
+    fn parse_block_expr(&mut self) -> Result<ast::Expr<'a>, Error> {
+        let span = self.stream.current_span();
+        let expr = ok!(self.parse_expr());
+        if !skip_token!(self, Token::Comma) {
+            return Ok(expr);
+        }
+        let mut items = vec![expr];
+        while !matches_token!(self, Token::BlockEnd) {
+            items.push(ok!(self.parse_expr()));
+            if !skip_token!(self, Token::Comma) {
+                break;
+            }
+        }
+        Ok(ast::Expr::Tuple(Spanned::new(
+            ast::Tuple { items },
+            self.stream.expand_span(span),
+        )))
     }
 
     #[cfg(feature = "multi_template")]
@@ -1381,14 +1380,11 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_do(&mut self) -> Result<ast::Do<'a>, Error> {
-        let call = match ok!(self.parse_expr()) {
-            ast::Expr::Call(call) => call,
-            expr => syntax_error!(
-                "expected call expression in call block, got {}",
-                expr.description()
-            ),
-        };
-        Ok(ast::Do { call })
+        if matches_token!(self, Token::BlockEnd) {
+            syntax_error!("unexpected end of block, expected expression");
+        }
+        let expr = ok!(self.parse_block_expr());
+        Ok(ast::Do { expr })
     }
 
     /// Parses an expression and returns it together with a span that covers
