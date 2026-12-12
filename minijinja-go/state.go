@@ -736,7 +736,7 @@ func stmtUsesCaller(stmt parser.Stmt) bool {
 			}
 		}
 	case *parser.Do:
-		return exprUsesCaller(st.Call)
+		return exprUsesCaller(st.Expr)
 	case *parser.CallBlock:
 		return exprUsesCaller(st.Call)
 	}
@@ -1408,7 +1408,7 @@ func (s *State) evalStmt(stmt parser.Stmt) (err error) {
 		return s.evalAutoEscape(st)
 
 	case *parser.Do:
-		_, err := s.evalCall(st.Call)
+		_, err := s.evalExpr(st.Expr)
 		return err
 
 	case *parser.Continue:

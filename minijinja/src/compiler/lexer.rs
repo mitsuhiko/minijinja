@@ -212,13 +212,13 @@ fn skip_basic_tag(
             ptr = rest;
         }
     }
-    while let Some(rest) = ptr.strip_prefix(|x: char| x.is_ascii_whitespace()) {
+    while let Some(rest) = ptr.strip_prefix(|x: char| x.is_whitespace()) {
         ptr = rest;
     }
 
     ptr = some!(ptr.strip_prefix(name));
 
-    while let Some(rest) = ptr.strip_prefix(|x: char| x.is_ascii_whitespace()) {
+    while let Some(rest) = ptr.strip_prefix(|x: char| x.is_whitespace()) {
         ptr = rest;
     }
 
@@ -757,9 +757,9 @@ impl<'s> Tokenizer<'s> {
 
         // in blocks whitespace is generally ignored, skip it.
         match rest
-            .as_bytes()
-            .iter()
-            .position(|&x| !x.is_ascii_whitespace())
+            .char_indices()
+            .find(|&(_, c)| !c.is_whitespace())
+            .map(|(offset, _)| offset)
         {
             Some(0) => {}
             None => {

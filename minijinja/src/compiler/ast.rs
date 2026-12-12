@@ -171,6 +171,8 @@ impl fmt::Debug for Expr<'_> {
 }
 
 impl Expr<'_> {
+    // Only the call-block parser uses this, and that parser needs `macros`.
+    #[cfg_attr(not(feature = "macros"), allow(dead_code))]
     pub fn description(&self) -> &'static str {
         match self {
             Expr::Var(_) => "variable",
@@ -435,11 +437,11 @@ pub struct Continue;
 #[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
 pub struct Break;
 
-/// A call block
+/// A do statement. The expression is evaluated and its value is discarded.
 #[cfg_attr(feature = "internal_debug", derive(Debug))]
 #[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
 pub struct Do<'a> {
-    pub call: Spanned<Call<'a>>,
+    pub expr: Expr<'a>,
 }
 
 /// A "from" import
