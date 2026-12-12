@@ -1149,6 +1149,20 @@ func FilterSplit(_ State, val value.Value, args []value.Value, _ map[string]valu
 		} else {
 			parts = splitWhitespaceN(s, maxSplits)
 		}
+	} else if *splitOn == "" {
+		// Match Rust's empty separator, which also splits at both ends.
+		if maxSplits == 1 {
+			parts = []string{s}
+		} else {
+			limit := -1
+			if maxSplits > 1 {
+				limit = maxSplits - 1 // The leading empty string uses one slot.
+			}
+			parts = append([]string{""}, strings.SplitN(s, "", limit)...)
+			if maxSplits <= 0 || len(parts) < maxSplits {
+				parts = append(parts, "")
+			}
+		}
 	} else {
 		if maxSplits <= 0 {
 			parts = strings.Split(s, *splitOn)
