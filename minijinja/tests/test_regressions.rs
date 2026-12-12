@@ -280,3 +280,75 @@ fn test_range_near_integer_limits() {
         "{err}"
     );
 }
+
+#[test]
+fn test_do_accepts_any_expression() {
+    use std::sync::{Arc, Mutex};
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut env = Environment::new();
+
+    let log_calls = calls.clone();
+    env.add_function("log", move |msg: &str| {
+        log_calls.lock().unwrap().push(format!("log:{msg}"));
+    });
+    let a_calls = calls.clone();
+    env.add_function("a", move || {
+        a_calls.lock().unwrap().push("a".to_owned());
+    });
+    let b_calls = calls.clone();
+    env.add_function("b", move || {
+        b_calls.lock().unwrap().push("b".to_owned());
+    });
+    let some_calls = calls.clone();
+    env.add_function("some_call", move || {
+        some_calls.lock().unwrap().push("some_call".to_owned());
+        "visible"
+    });
+
+    calls.lock().unwrap().clear();
+    let rendered = env
+        .render_str(
+            "{% do log(\"empty\") if items == [] %}after",
+            context!(items => Vec::<i32>::new()),
+        )
+        .unwrap();
+    assert_eq!(rendered, "after");
+    assert_eq!(calls.lock().unwrap().as_slice(), ["log:empty"]);
+
+    // A false condition still parses, and the call is not evaluated.
+    calls.lock().unwrap().clear();
+    let rendered = env
+        .render_str(
+            "{% do log(\"empty\") if items == [] %}after",
+            context!(items => vec![1]),
+        )
+        .unwrap();
+    assert_eq!(rendered, "after");
+    assert!(calls.lock().unwrap().is_empty());
+
+    calls.lock().unwrap().clear();
+    let rendered = env.render_str("{% do a(), b() %}after", ()).unwrap();
+    assert_eq!(rendered, "after");
+    assert_eq!(calls.lock().unwrap().as_slice(), ["a", "b"]);
+
+    calls.lock().unwrap().clear();
+    let rendered = env.render_str("{% do a(), %}after", ()).unwrap();
+    assert_eq!(rendered, "after");
+    assert_eq!(calls.lock().unwrap().as_slice(), ["a"]);
+
+    calls.lock().unwrap().clear();
+    let rendered = env
+        .render_str("{% do a() if false else b() %}after", ())
+        .unwrap();
+    assert_eq!(rendered, "after");
+    assert_eq!(calls.lock().unwrap().as_slice(), ["b"]);
+
+    let err = env.render_str("{% do %}after", ()).unwrap_err();
+    assert!(err.to_string().contains("expected expression"), "{err}");
+
+    calls.lock().unwrap().clear();
+    let rendered = env.render_str("{% do some_call() %}after", ()).unwrap();
+    assert_eq!(rendered, "after");
+    assert_eq!(calls.lock().unwrap().as_slice(), ["some_call"]);
+}
