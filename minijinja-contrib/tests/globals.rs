@@ -111,6 +111,10 @@ fn test_lispum() {
 
     <p>Imperdiet enim egestas feugiat adipiscing sociosqu vulputate malesuada fames elit massa arcu eleifend porta morbi lectus. Aenean metus risus elit pede nec morbi hendrerit ssociis natoque gravida montes ssociis ante gravida dignissim. Congue sapien augue sociosqu ssociis aptent id ridiculus eu sed imperdiet enim aliquam hendrerit rutrum. Quisque bibendum neque ssociis porta mauris ssociis sociis facilisi gravida proin metus imperdiet luctus. Nam natoque pulvinar dolor sociosqu aptent at sociosqu placerat malesuada placerat et. Fusce aptent hymenaeos mauris leo elit morbi proin cum consectetuer cras ssociis lacus maecenas. Ad potenti duis ssociis ante hymenaeos mi dictum ligula dictum.</p>
     "###);
+
+    // this seed draws a word at the upper end of the range, which used to panic
+    let rv = render!(in env, r"{% set RAND_SEED = 6920753155765326840 %}{{ lipsum(1) }}");
+    assert!(!rv.trim().is_empty());
 }
 
 #[test]
@@ -123,4 +127,8 @@ fn test_randrange() {
 
     assert_snapshot!(render!(in env, r"{% set RAND_SEED = 42 %}{{ randrange(10) }}|{{ randrange(10) }}"), @"0|6");
     assert_snapshot!(render!(in env, r"{% set RAND_SEED = 42 %}{{ randrange(-50, 50) }}"), @"-50");
+
+    // the first draw of this seed is u64::MAX, the upper bound stays exclusive
+    assert_snapshot!(render!(in env, r"{% set RAND_SEED = 7650297886450228676 %}{{ randrange(10) }}"), @"9");
+    assert_snapshot!(render!(in env, r"{% set RAND_SEED = 7650297886450228676 %}{{ randrange(0, 10) }}"), @"9");
 }

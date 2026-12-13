@@ -105,6 +105,8 @@ fn test_random() {
 
     insta::assert_snapshot!(render!(in env, r"{% set RAND_SEED = 42 %}{{ [1, 2, 3, 4]|random }}"), @"1");
     insta::assert_snapshot!(render!(in env, r"{% set RAND_SEED = 42 %}{{ 'HelloWorld'|random }}"), @"H");
+    // the first draw of this seed is u64::MAX, which must still pick an item
+    insta::assert_snapshot!(render!(in env, r"{% set RAND_SEED = 7650297886450228676 %}{{ [1, 2, 3, 4]|random }}"), @"4");
 
     let mut state = env.empty_state();
     let result = random(&mut state, &Value::from_safe_string("HelloWorld".into())).unwrap();

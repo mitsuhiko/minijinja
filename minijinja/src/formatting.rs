@@ -459,7 +459,7 @@ impl FormatSpec {
             ""
         };
 
-        let mut number = match self.ty {
+        let number = match self.ty {
             Type::Binary => ok!(self.group_binary_num(format!("{val:b}"))),
             Type::Octal => ok!(self.group_binary_num(format!("{val:o}"))),
             Type::LowerHex => ok!(self.group_binary_num(format!("{val:x}"))),
@@ -549,6 +549,10 @@ impl FormatSpec {
             }
         };
 
+        Ok(self.format_integer_digits(number, sign))
+    }
+
+    fn format_integer_digits(&self, mut number: String, sign: &str) -> String {
         // In printf-style, the precision is the minimum number of digits.
         if let (
             FormatStyle::Printf,
@@ -559,7 +563,7 @@ impl FormatSpec {
             number.insert_str(0, &"0".repeat(precision.saturating_sub(number.len())));
         }
 
-        Ok(self.format_number(&number, sign))
+        self.format_number(&number, sign)
     }
 
     fn format_float(&self, val: f64) -> Result<String, Error> {
@@ -678,6 +682,24 @@ impl FormatSpec {
                     Ok(self.format_number(&num, sign))
                 }
             },
+            // printf-style formatting in Python truncates floats to integers
+            // for 'd' and 'i', so `"%d" % 3.9` gives `3`.
+            Type::Decimal if self.format_style == FormatStyle::Printf => {
+                let val = val.trunc();
+                if val.is_nan() || val.is_infinite() {
+                    let name = if val.is_nan() { "NaN" } else { "infinity" };
+                    return Err(Error::new(
+                        ErrorKind::InvalidOperation,
+                        format!("cannot convert float {name} to integer"),
+                    ));
+                }
+                // Truncation to zero discards the sign. Format other values
+                // directly so even integers larger than u128 remain exact.
+                if val == 0.0 {
+                    return self.format_integer(0, false);
+                }
+                Ok(self.format_integer_digits(format!("{:.0}", val.abs()), sign))
+            }
             Type::Binary
             | Type::Octal
             | Type::LowerHex

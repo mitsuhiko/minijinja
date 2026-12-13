@@ -650,7 +650,7 @@ func (l *Lexer) skipBasicTag(s string, name string) (int, whitespaceMode) {
 	}
 
 	// Skip whitespace
-	ptr = strings.TrimLeft(ptr, " \t\n\r")
+	ptr = strings.TrimLeftFunc(ptr, unicode.IsSpace)
 
 	// Check for name
 	if !strings.HasPrefix(ptr, name) {
@@ -664,7 +664,7 @@ func (l *Lexer) skipBasicTag(s string, name string) (int, whitespaceMode) {
 	}
 
 	// Skip whitespace
-	ptr = strings.TrimLeft(ptr, " \t\n\r")
+	ptr = strings.TrimLeftFunc(ptr, unicode.IsSpace)
 
 	// Check for whitespace control before end
 	ws := wsDefault
@@ -762,7 +762,7 @@ func (l *Lexer) tokenizeBlockOrVar(sentinel blockSentinel) (*Token, bool, error)
 	}
 
 	// Skip whitespace inside blocks
-	l.skipWhitespaceChars()
+	l.skipWhitespace()
 
 	if l.atEnd() {
 		return nil, false, nil
@@ -1370,17 +1370,6 @@ func (l *Lexer) makeToken(typ TokenType, value string) Token {
 func (l *Lexer) skipWhitespace() {
 	rest := l.rest()
 	l.advance(len(rest) - len(strings.TrimLeftFunc(rest, unicode.IsSpace)))
-}
-
-func (l *Lexer) skipWhitespaceChars() {
-	for !l.atEnd() {
-		c := l.rest()[0]
-		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
-			l.advance(1)
-		} else {
-			break
-		}
-	}
 }
 
 func (l *Lexer) syntaxError(msg string) error {

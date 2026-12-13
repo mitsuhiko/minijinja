@@ -233,6 +233,27 @@ fn test_format_float() {
 }
 
 #[test]
+fn test_format_float_in_decimal() {
+    let env = Environment::new();
+
+    // like in Python, 'd' and 'i' truncate floats to integers
+    assert_eq!(format_val(&env, 3.9, "d"), "3");
+    assert_eq!(format_val(&env, -3.9, "i"), "-3");
+    assert_eq!(format_val(&env, -0.5, "d"), "0");
+    assert_eq!(format_val(&env, 2.5, "05d"), "00002");
+    assert_eq!(
+        format_val(&env, 1e30, "d"),
+        "1000000000000000019884624838656"
+    );
+
+    assert!(
+        eval_err_expr("'%d' | format('nan'|float)").contains("cannot convert float NaN to integer")
+    );
+    assert!(eval_err_expr("'%i' | format('-inf'|float)")
+        .contains("cannot convert float infinity to integer"));
+}
+
+#[test]
 fn test_format_general() {
     let env = Environment::new();
     assert_eq!(format_val(&env, 123.456, "g"), "123.456");

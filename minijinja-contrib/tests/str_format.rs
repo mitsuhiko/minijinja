@@ -64,6 +64,7 @@ fn test_format_binary_octal_hex() {
 
 #[test]
 fn test_format_floats() {
+    assert!(eval_err_expr("'{:d}'.format(3.9)").contains("cannot be formatted in decimal format"));
     assert_eq!(eval_expr("'{:f}'.format(3.14)").as_str(), Some("3.140000"));
     assert_eq!(eval_expr("'{:.2f}'.format(2.7)").as_str(), Some("2.70"));
     assert_eq!(eval_expr("'{:.2e}'.format(2.7)").as_str(), Some("2.70e+00"));

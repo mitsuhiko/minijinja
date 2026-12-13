@@ -240,11 +240,10 @@ func (c *CallBlock) node()      {}
 func (c *CallBlock) stmt()      {}
 func (c *CallBlock) Span() Span { return c.span }
 
-// Do represents a do statement.
+// Do represents a do statement. The expression is evaluated and discarded.
 type Do struct {
-	Call     *Call
-	CallSpan Span
-	span     Span
+	Expr Expr
+	span Span
 }
 
 func (d *Do) node()      {}
@@ -931,9 +930,8 @@ func DebugString(n Node, indent int) string {
 		var sb strings.Builder
 		sb.WriteString("Do {\n")
 		sb.WriteString(ind1)
-		sb.WriteString("call: ")
-		sb.WriteString(debugCallInner(v.Call, indent+1))
-		sb.WriteString(FormatSpan(v.CallSpan))
+		sb.WriteString("expr: ")
+		sb.WriteString(DebugString(v.Expr, indent+1))
 		sb.WriteString(",\n")
 		sb.WriteString(ind)
 		sb.WriteString("}")

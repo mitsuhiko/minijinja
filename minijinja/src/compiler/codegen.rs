@@ -596,7 +596,11 @@ impl<'source> CodeGenerator<'source> {
     }
 
     fn compile_do(&mut self, do_tag: &ast::Spanned<ast::Do<'source>>) {
-        self.compile_call(&do_tag.call, None);
+        // Evaluate the expression and drop the value. Calls still run.
+        self.push_span(do_tag.expr.span());
+        self.compile_expr(&do_tag.expr);
+        self.add(Instruction::DiscardTop);
+        self.pop_span();
     }
 
     fn compile_if_stmt(&mut self, if_cond: &ast::Spanned<ast::IfCond<'source>>) {

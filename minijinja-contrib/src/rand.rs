@@ -61,7 +61,7 @@ impl XorShiftRng {
     }
 
     pub fn random(&mut self) -> f64 {
-        (self.next() as f64) / (u64::MAX as f64)
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
     }
 
     pub fn random_range(&mut self, lower: i64, upper: i64) -> i64 {

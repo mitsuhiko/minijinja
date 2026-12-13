@@ -59,6 +59,41 @@ func TestFormatFilterLargePrecision(t *testing.T) {
 	}
 }
 
+func TestFormatFilterFloatConversions(t *testing.T) {
+	ctx := map[string]any{"inf": math.Inf(1), "nan": math.NaN()}
+	tests := []struct {
+		template string
+		expected string
+	}{
+		{`{{ "%g"|format(123456789) }}`, "1.23457e+08"},
+		{`{{ "%G"|format(0.000012345) }}`, "1.2345E-05"},
+		{`{{ "%g"|format(12345.678) }}`, "12345.7"},
+		{`{{ "%+g"|format(100000) }}`, "+100000"},
+		{`{{ "%#g"|format(1) }}`, "1.00000"},
+		{`{{ "%g"|format(1e16) }}`, "1e+16"},
+		{`{{ "%f|%e|%g"|format(inf, -inf, nan) }}`, "inf|-inf|nan"},
+		{`{{ "%F|%E|%G"|format(inf, -inf, nan) }}`, "INF|-INF|NAN"},
+		{`{{ "%8.2f|%-8g|%+e|% f"|format(inf, -inf, inf, nan) }}`, "     inf|-inf    |+inf| nan"},
+		{`{{ "%08.2f"|format(-inf) }}`, "-0000inf"},
+		{`{{ "%.2f|%e|%g"|format(true, false, true) }}`, "1.00|0.000000e+00|1"},
+		{`{{ "%.g|%.f|%#.e|%.s|%.d"|format(123456789, 1.5, 1.5, "abc", 7) }}`, "1e+08|2|2.e+00||7"},
+	}
+	env := NewEnvironment()
+	for _, tt := range tests {
+		tmpl, err := env.TemplateFromString(tt.template)
+		if err != nil {
+			t.Fatalf("parse error for %s: %v", tt.template, err)
+		}
+		result, err := tmpl.Render(ctx)
+		if err != nil {
+			t.Fatalf("render error for %s: %v", tt.template, err)
+		}
+		if result != tt.expected {
+			t.Errorf("%s: expected %q, got %q", tt.template, tt.expected, result)
+		}
+	}
+}
+
 func TestOperatorAliases(t *testing.T) {
 	env := NewEnvironment()
 	tmpl, err := env.TemplateFromString(`{{ [1,2,3]|select("==", 2)|join(",") }}|{{ [1,2,3]|select("!=", 2)|join(",") }}|{{ [1,2,3]|select("lessthan", 3)|join(",") }}|{{ [1,2,3]|select("greaterthan", 1)|join(",") }}`)
