@@ -1409,6 +1409,12 @@ func FilterFirst(state State, val value.Value, _ []value.Value, _ map[string]val
 		}
 		return val, nil
 	}
+	if s, ok := val.AsString(); ok {
+		if r, size := utf8.DecodeRuneInString(s); size > 0 {
+			return value.FromString(string(r)), nil
+		}
+		return value.Undefined(), nil
+	}
 	// host objects are iterated lazily so that only the first item is
 	// produced.
 	if _, isIterable := val.Raw().(value.Iterable); !isIterable {
@@ -1460,9 +1466,8 @@ func FilterLast(state State, val value.Value, _ []value.Value, _ map[string]valu
 		return val, nil
 	}
 	if s, ok := val.AsString(); ok {
-		runes := []rune(s)
-		if len(runes) > 0 {
-			return preserveSafety(val, string(runes[len(runes)-1])), nil
+		if r, size := utf8.DecodeLastRuneInString(s); size > 0 {
+			return preserveSafety(val, string(r)), nil
 		}
 		return value.Undefined(), nil
 	}
