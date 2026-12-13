@@ -29,6 +29,7 @@ import (
 	"math"
 	"math/bits"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"unicode/utf8"
 
@@ -338,13 +339,19 @@ func (t *Tracker) Items(v value.Value) ([]value.Value, error) {
 // Strings cost their byte length, sequences and iterables [ItemCost] per item
 // visited.  Host iterables are iterated lazily.
 func (t *Tracker) Contains(container, item value.Value) (bool, error) {
-	if t == nil {
-		return container.Contains(item), nil
-	}
-	if s, ok := StringLen(container); ok {
-		if err := t.Consume(CostOf(s, ByteCost)); err != nil {
-			return false, err
+	if s, ok := container.AsString(); ok {
+		if t != nil {
+			if err := t.Consume(CostOf(len(s), ByteCost)); err != nil {
+				return false, err
+			}
 		}
+		needle, err := item.TryString()
+		if err != nil {
+			return false, mjerrors.NewError(mjerrors.ErrInvalidOperation, err.Error())
+		}
+		return strings.Contains(s, needle), nil
+	}
+	if t == nil {
 		return container.Contains(item), nil
 	}
 	switch container.Kind() {

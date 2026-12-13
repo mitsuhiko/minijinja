@@ -132,23 +132,27 @@ fn needs_html_escaping(s: &str) -> bool {
     false
 }
 
-fn write_with_html_escaping(out: &mut Output, value: &Value) -> fmt::Result {
+fn write_with_html_escaping(out: &mut Output, value: &Value) -> Result<(), Error> {
     match value.0 {
         ValueRepr::U64(v) => {
             return match small_u64_format(v) {
                 Some(s) => out.write_str(s),
                 None => write!(out, "{v}"),
             }
+            .map_err(Error::from)
         }
         ValueRepr::I64(v) if v >= 0 => {
             return match small_u64_format(v as u64) {
                 Some(s) => out.write_str(s),
                 None => write!(out, "{v}"),
             }
+            .map_err(Error::from)
         }
-        ValueRepr::I64(v) => return write!(out, "{v}"),
+        ValueRepr::I64(v) => return write!(out, "{v}").map_err(Error::from),
         ValueRepr::Bool(v) => {
-            return out.write_str(if v { "True" } else { "False" });
+            return out
+                .write_str(if v { "True" } else { "False" })
+                .map_err(Error::from);
         }
         _ => {}
     }
@@ -156,23 +160,24 @@ fn write_with_html_escaping(out: &mut Output, value: &Value) -> fmt::Result {
     if let ValueRepr::SmallStr(ref s) = value.0 {
         let s = s.as_str();
         if is_ascii_integer_str(s) {
-            return out.write_str(s);
+            return out.write_str(s).map_err(Error::from);
         }
     }
 
     if let Some(s) = value.as_str() {
         if !needs_html_escaping(s) {
-            out.write_str(s)
+            out.write_str(s).map_err(Error::from)
         } else {
-            write!(out, "{}", HtmlEscape(s))
+            write!(out, "{}", HtmlEscape(s)).map_err(Error::from)
         }
     } else if matches!(
         value.kind(),
         ValueKind::Undefined | ValueKind::None | ValueKind::Bool | ValueKind::Number
     ) {
-        write!(out, "{value}")
+        write!(out, "{value}").map_err(Error::from)
     } else {
-        write!(out, "{}", HtmlEscape(&value.to_string()))
+        let s = ok!(value.try_to_string());
+        write!(out, "{}", HtmlEscape(&s)).map_err(Error::from)
     }
 }
 
@@ -206,8 +211,8 @@ pub fn write_escaped(
     }
 
     match auto_escape {
-        AutoEscape::None => write!(out, "{value}").map_err(Error::from),
-        AutoEscape::Html => write_with_html_escaping(out, value).map_err(Error::from),
+        AutoEscape::None => value.try_write_to(out),
+        AutoEscape::Html => write_with_html_escaping(out, value),
         #[cfg(feature = "json")]
         AutoEscape::Json => json_escape_write(out, value),
         AutoEscape::Custom(name) => invalid_autoescape(name),

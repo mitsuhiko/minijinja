@@ -675,7 +675,7 @@ fn value_to_string_cow(value: &Value) -> Result<Cow<'_, str>, Error> {
                     "cannot convert kwargs to string",
                 ));
             }
-            Cow::Owned(value.to_string())
+            Cow::Owned(ok!(value.try_to_string()))
         }
     })
 }
@@ -1340,7 +1340,7 @@ impl<'a> ArgType<'a> for String {
                         "cannot convert kwargs to string",
                     ));
                 }
-                Ok(value.to_string())
+                value.try_to_string()
             }
             None => Err(Error::from(ErrorKind::MissingArgument)),
         }

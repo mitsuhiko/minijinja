@@ -3,8 +3,8 @@ package value
 import (
 	"context"
 	"errors"
-	"fmt"
 	"iter"
+	"strings"
 	"sync"
 )
 
@@ -148,6 +148,14 @@ type ObjectWithString interface {
 	Object
 	// ObjectString returns the string representation of this object.
 	ObjectString() string
+}
+
+// ObjectWithFormat allows objects with custom formatting to participate in
+// recursive cycle and depth tracking when formatting values.
+type ObjectWithFormat interface {
+	Object
+	// FormatObject formats this object using format to render child values.
+	FormatObject(format func(Value) (string, error)) (string, error)
 }
 
 // ObjectWithCmp provides custom comparison for sorting.
@@ -552,25 +560,28 @@ func (m *objectMapProjection) Keys() []string {
 	return result
 }
 
-func (m *objectMapProjection) String() string {
+func (m *objectMapProjection) FormatObject(format func(Value) (string, error)) (string, error) {
 	keys := m.getKeys()
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		v := m.getAttr(k)
-		parts = append(parts, fmt.Sprintf("%s: %s", k.Repr(), v.Repr()))
+	if len(keys) == 0 {
+		return "{}", nil
 	}
-	return "{" + fmt.Sprintf("%s", joinStrings(parts, ", ")) + "}"
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		ks, err := format(k)
+		if err != nil {
+			return "", err
+		}
+		vs, err := format(m.getAttr(k))
+		if err != nil {
+			return "", err
+		}
+		parts[i] = ks + ": " + vs
+	}
+	return "{" + strings.Join(parts, ", ") + "}", nil
 }
 
-func joinStrings(parts []string, sep string) string {
-	if len(parts) == 0 {
-		return ""
-	}
-	result := parts[0]
-	for _, p := range parts[1:] {
-		result += sep + p
-	}
-	return result
+func (m *objectMapProjection) String() string {
+	return FromObject(m).String()
 }
 
 // MakeObjectMap creates a map-like value that projects onto callbacks.

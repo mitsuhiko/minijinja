@@ -1,6 +1,9 @@
 package value
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 // MergeMaps merges multiple map-like values into a single lazy map object.
 //
@@ -88,12 +91,23 @@ func keysForValue(v Value) []string {
 	return nil
 }
 
+func (m *mergedMap) FormatObject(format func(Value) (string, error)) (string, error) {
+	keys := m.Keys()
+	if len(keys) == 0 {
+		return "{}", nil
+	}
+	parts := make([]string, len(keys))
+	for i, key := range keys {
+		vs, err := format(m.GetAttr(key))
+		if err != nil {
+			return "", err
+		}
+		parts[i] = pythonStringRepr(key) + ": " + vs
+	}
+	return "{" + strings.Join(parts, ", ") + "}", nil
+}
+
 // String renders the merged map like a map.
 func (m *mergedMap) String() string {
-	keys := m.Keys()
-	merged := newMapWithCapacity(len(keys))
-	for _, key := range keys {
-		merged.Set(FromString(key), m.GetAttr(key))
-	}
-	return formatMap(merged)
+	return FromObject(m).String()
 }

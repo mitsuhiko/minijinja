@@ -1,5 +1,6 @@
 use std::any::Any;
 use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -9,6 +10,140 @@ use std::sync::Arc;
 use crate::error::{Error, ErrorKind};
 use crate::value::{mapped_enumerator, Value, ValueRepr};
 use crate::vm::State;
+
+/// Maximum nesting depth when formatting, serializing, comparing or hashing
+/// container values.
+pub(crate) const MAX_VALUE_DEPTH: usize = 128;
+
+#[derive(Copy, Clone, Debug)]
+pub(crate) enum FormatRecursionError {
+    Cycle,
+    Depth,
+}
+
+impl FormatRecursionError {
+    pub(crate) fn into_error(self) -> Error {
+        match self {
+            FormatRecursionError::Cycle => {
+                Error::new(ErrorKind::InvalidOperation, "cannot format recursive value")
+            }
+            FormatRecursionError::Depth => {
+                Error::new(ErrorKind::InvalidOperation, "recursion limit exceeded")
+            }
+        }
+    }
+}
+
+thread_local! {
+    static FORMAT_SEEN: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    static FORMAT_FAIL_ON_RECURSION: Cell<bool> = const { Cell::new(false) };
+    static FORMAT_ERROR: Cell<Option<FormatRecursionError>> = const { Cell::new(None) };
+    static HASH_SEEN: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+struct ObjectFormatGuard;
+
+impl Drop for ObjectFormatGuard {
+    fn drop(&mut self) {
+        FORMAT_SEEN.with(|seen| {
+            seen.borrow_mut().pop();
+        });
+    }
+}
+
+struct HashGuard;
+
+impl Drop for HashGuard {
+    fn drop(&mut self) {
+        HASH_SEEN.with(|seen| {
+            seen.borrow_mut().pop();
+        });
+    }
+}
+
+struct FallibleFormatGuard {
+    prev_fail: bool,
+    prev_error: Option<FormatRecursionError>,
+}
+
+impl FallibleFormatGuard {
+    fn enter() -> Self {
+        let prev_fail = FORMAT_FAIL_ON_RECURSION.with(|x| x.replace(true));
+        let prev_error = FORMAT_ERROR.with(|x| x.replace(None));
+        Self {
+            prev_fail,
+            prev_error,
+        }
+    }
+
+    fn take_error(&self) -> Option<FormatRecursionError> {
+        FORMAT_ERROR.with(|x| x.take())
+    }
+}
+
+impl Drop for FallibleFormatGuard {
+    fn drop(&mut self) {
+        FORMAT_FAIL_ON_RECURSION.with(|x| x.set(self.prev_fail));
+        FORMAT_ERROR.with(|x| x.set(self.prev_error));
+    }
+}
+
+struct InfallibleFormatGuard {
+    prev_fail: bool,
+    prev_error: Option<FormatRecursionError>,
+}
+
+impl InfallibleFormatGuard {
+    fn enter() -> Self {
+        let prev_fail = FORMAT_FAIL_ON_RECURSION.with(|x| x.replace(false));
+        let prev_error = FORMAT_ERROR.with(|x| x.replace(None));
+        Self {
+            prev_fail,
+            prev_error,
+        }
+    }
+}
+
+impl Drop for InfallibleFormatGuard {
+    fn drop(&mut self) {
+        FORMAT_FAIL_ON_RECURSION.with(|x| x.set(self.prev_fail));
+        FORMAT_ERROR.with(|x| x.set(self.prev_error));
+    }
+}
+
+#[inline(always)]
+fn format_has_error() -> bool {
+    FORMAT_ERROR.with(|x| x.get().is_some())
+}
+
+/// Runs a formatting operation where cyclic or overly nested container values
+/// fail with a MiniJinja error instead of rendering placeholders.
+pub(crate) fn with_fallible_format<R>(
+    f: impl FnOnce() -> fmt::Result,
+    ok: impl FnOnce() -> R,
+) -> Result<R, Error> {
+    let guard = FallibleFormatGuard::enter();
+    match f() {
+        Ok(()) => match guard.take_error() {
+            Some(rec_err) => Err(rec_err.into_error()),
+            None => Ok(ok()),
+        },
+        Err(fmt_err) => match guard.take_error() {
+            Some(rec_err) => Err(rec_err.into_error()),
+            None => Err(Error::from(fmt_err)),
+        },
+    }
+}
+
+/// Runs a formatting operation where cyclic or overly nested container values
+/// render placeholders instead of returning `fmt::Error`.
+///
+/// This is used when infallible operations (such as `PartialEq` or `Ord` on
+/// plain objects) format values while an outer fallible format may be active.
+pub(crate) fn with_infallible_format<R>(f: impl FnOnce() -> R) -> R {
+    let _guard = InfallibleFormatGuard::enter();
+    f()
+}
 
 /// A trait that represents a dynamic object.
 ///
@@ -312,6 +447,9 @@ fn default_render(obj: &DynObject, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                     break;
                 }
                 dbg.entry(&key, &value);
+                if format_has_error() {
+                    break;
+                }
             }
             dbg.finish()
         }),
@@ -331,6 +469,9 @@ fn default_render(obj: &DynObject, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                         break;
                     }
                     dbg.entry(&value);
+                    if format_has_error() {
+                        break;
+                    }
                 }
                 dbg.finish()
             })
@@ -949,10 +1090,78 @@ impl DynObject {
     pub(crate) fn is_same_object_type(&self, other: &DynObject) -> bool {
         self.type_id() == other.type_id()
     }
+
+    /// Returns a unique identity token for this live object allocation.
+    #[inline(always)]
+    pub(crate) fn identity(&self) -> usize {
+        self.ptr as usize
+    }
+
+    fn recursion_placeholder(&self) -> &'static str {
+        if self.downcast_ref::<crate::value::Tuple>().is_some() {
+            return "(...)";
+        }
+        match self.repr() {
+            ObjectRepr::Map => "{...}",
+            ObjectRepr::Seq | ObjectRepr::Iterable => "[...]",
+            ObjectRepr::Plain => "...",
+        }
+    }
+
+    /// Formats the object while protecting against cycles and excessive nesting.
+    pub(crate) fn render_guarded(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        #[cfg(feature = "debug")]
+        let is_limited = crate::debug::is_limited();
+        #[cfg(not(feature = "debug"))]
+        let is_limited = false;
+
+        let id = self.identity();
+        let recursion_error = FORMAT_SEEN.with(|seen| {
+            let mut seen = seen.borrow_mut();
+            if seen.contains(&id) {
+                Some(FormatRecursionError::Cycle)
+            } else if seen.len() >= MAX_VALUE_DEPTH {
+                Some(FormatRecursionError::Depth)
+            } else {
+                seen.push(id);
+                None
+            }
+        });
+
+        if let Some(err) = recursion_error {
+            if !is_limited && FORMAT_FAIL_ON_RECURSION.with(|x| x.get()) {
+                FORMAT_ERROR.with(|x| {
+                    if x.get().is_none() {
+                        x.set(Some(err));
+                    }
+                });
+                return Err(fmt::Error);
+            }
+            return f.write_str(self.recursion_placeholder());
+        }
+
+        let _guard = ObjectFormatGuard;
+        self.render(f)
+    }
 }
 
 impl Hash for DynObject {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let id = self.identity();
+        let should_skip = HASH_SEEN.with(|seen| {
+            let mut seen = seen.borrow_mut();
+            if seen.contains(&id) || seen.len() >= MAX_VALUE_DEPTH {
+                true
+            } else {
+                seen.push(id);
+                false
+            }
+        });
+        if should_skip {
+            0xffu8.hash(state);
+            return;
+        }
+        let _guard = HashGuard;
         if let Some(iter) = self.try_iter_pairs() {
             for (key, value) in iter {
                 key.hash(state);
@@ -964,7 +1173,7 @@ impl Hash for DynObject {
 
 impl fmt::Display for DynObject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.render(f)
+        self.render_guarded(f)
     }
 }
 

@@ -380,8 +380,28 @@ func (n *namespaceValue) SetAttr(name string, val value.Value) {
 	n.data[name] = val
 }
 
+func (n *namespaceValue) FormatObject(format func(value.Value) (string, error)) (string, error) {
+	keys := n.Keys()
+	if len(keys) == 0 {
+		return "{}", nil
+	}
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		ks, err := format(value.FromString(k))
+		if err != nil {
+			return "", err
+		}
+		vs, err := format(n.data[k])
+		if err != nil {
+			return "", err
+		}
+		parts[i] = ks + ": " + vs
+	}
+	return "{" + strings.Join(parts, ", ") + "}", nil
+}
+
 func (n *namespaceValue) String() string {
-	return value.FromMap(n.data).String()
+	return value.FromObject(n).String()
 }
 
 func (n *namespaceValue) Map() map[string]value.Value {

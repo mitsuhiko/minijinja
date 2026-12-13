@@ -200,7 +200,7 @@ impl FormatSpec {
         } else if let Ok(fp) = f64::try_from(val.clone()) {
             self.format_float(fp)
         } else {
-            self.format_str(val.to_string())
+            self.format_str(ok!(val.try_to_string()))
         }
     }
 
