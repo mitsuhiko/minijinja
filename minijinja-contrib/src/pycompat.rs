@@ -74,6 +74,16 @@ fn charge_bytes(state: &State, n: usize) -> Result<(), Error> {
     }
 }
 
+/// Whether `c` is cased in the Unicode sense, as Python's `str.title` uses it.
+///
+/// Titlecase letters such as `ǅ` are neither upper nor lower case but still
+/// change under both mappings.
+fn is_cased(c: char) -> bool {
+    c.is_lowercase()
+        || c.is_uppercase()
+        || (c.to_lowercase().ne(std::iter::once(c)) && c.to_uppercase().ne(std::iter::once(c)))
+}
+
 fn string_methods(
     state: &State,
     value: &Value,
@@ -181,9 +191,25 @@ fn string_methods(
         }
         "title" => {
             let () = from_args(args)?;
-            // one shall not call into these filters.  However we consider ourselves
-            // privileged.
-            Ok(Value::from(minijinja::filters::title(s.into())))
+            // Unlike the title filter, Python starts a word after every
+            // character that is not cased, so "o'neil" becomes "O'Neil".
+            // Each run of cased characters is capitalized like str.capitalize.
+            let mut rv = String::with_capacity(s.len());
+            let mut rest = s;
+            while let Some(start) = rest.find(is_cased) {
+                rv.push_str(&rest[..start]);
+                let word = &rest[start..];
+                let end = word.find(|c| !is_cased(c)).unwrap_or(word.len());
+                // one shall not call into these filters.  However we consider
+                // ourselves privileged.
+                let word_value = Value::from(&word[..end]);
+                let capitalized =
+                    minijinja::filters::capitalize(StringInput::new(state, &word_value)?);
+                rv.push_str(capitalized.as_str().unwrap_or_default());
+                rest = &word[end..];
+            }
+            rv.push_str(rest);
+            Ok(Value::from(rv))
         }
         "split" => {
             let (sep, maxsplits) = from_args(args)?;

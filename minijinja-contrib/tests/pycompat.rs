@@ -102,6 +102,22 @@ fn test_string_methods() {
 }
 
 #[test]
+fn test_string_title_matches_python() {
+    // Python's str.title starts a new word after every character that is
+    // not cased, unlike the title filter which only splits on whitespace
+    // and a few brackets.
+    assert_eq!(
+        eval_expr("\"they're o'neil's 2nd x2y foo_bar a.b\".title()").as_str(),
+        Some("They'Re O'Neil'S 2Nd X2Y Foo_Bar A.B")
+    );
+    assert_eq!(
+        eval_expr("'hello-WORLD (foo)'.title()").as_str(),
+        Some("Hello-World (Foo)")
+    );
+    assert_eq!(eval_expr("'ǆemal ßa'.title()").as_str(), Some("ǅemal Ssa"));
+}
+
+#[test]
 fn test_dict_methods() {
     assert!(eval_expr("{'x': 42}.keys()|list == ['x']").is_true());
     assert!(eval_expr("{'x': 42}.values()|list == [42]").is_true());
