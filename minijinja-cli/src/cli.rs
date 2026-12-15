@@ -415,7 +415,7 @@ pub fn execute() -> Result<i32, Error> {
             contexts.push(new_ctx);
             stdin_used = stdin_used || stdin_used_here;
         }
-        (merge_maps(contexts), false)
+        (merge_maps(contexts), stdin_used)
     } else {
         (Default::default(), false)
     };
