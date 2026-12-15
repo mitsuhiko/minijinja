@@ -2,6 +2,16 @@
 
 #include <minijinja.h>
 
+/* Overwrites stack memory below the caller's frame. */
+static void __attribute__((noinline)) clobber_stack(void)
+{
+    volatile char buf[4096];
+    for (size_t i = 0; i < sizeof(buf); i++) {
+        buf[i] = 'X';
+    }
+    (void)buf[0];
+}
+
 int main(void)
 {
     mj_value v_none = mj_value_new_none();
@@ -33,7 +43,7 @@ int main(void)
     const char raw_bytes[] = {'a', '\0', 'b'};
     mj_value v_bytes = mj_value_new_bytes(raw_bytes, sizeof(raw_bytes));
     uintptr_t len = 0;
-    const char *bytes_ptr = mj_value_as_bytes(v_bytes, &len);
+    const char *bytes_ptr = mj_value_as_bytes(&v_bytes, &len);
     TS_ASSERT(bytes_ptr != NULL);
     TS_ASSERT(len == sizeof(raw_bytes));
     TS_ASSERT(((const unsigned char *)bytes_ptr)[0] == 'a');
@@ -41,10 +51,15 @@ int main(void)
     TS_ASSERT(((const unsigned char *)bytes_ptr)[2] == 'b');
 
     mj_value v_str = mj_value_new_string("hello");
-    const char *str_ptr = mj_value_as_bytes(v_str, &len);
+    const char *str_ptr = mj_value_as_bytes(&v_str, &len);
     TS_ASSERT(str_ptr != NULL);
     TS_ASSERT(len == 5);
     TS_ASSERT(memcmp(str_ptr, "hello", 5) == 0);
+
+    /* short strings are stored inline, the pointer must stay valid after other calls */
+    clobber_stack();
+    TS_ASSERT_MSG(memcmp(str_ptr, "hello", 5) == 0,
+                  "pointer from mj_value_as_bytes must stay valid while the value is alive");
 
     mj_value obj = mj_value_new_object();
     TS_ASSERT(mj_value_set_key(&obj, mj_value_new_string("answer"), mj_value_new_i64(42)));

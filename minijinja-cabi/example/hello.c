@@ -223,7 +223,7 @@ int main()
 
     mj_value bv = mj_value_new_string("Hello");
     uintptr_t bvlen;
-    const char *bvstr = mj_value_as_bytes(bv, &bvlen);
+    const char *bvstr = mj_value_as_bytes(&bv, &bvlen);
     assert(bvlen == 5);
     assert(memcmp(bvstr, "Hello", 5) == 0);
     mj_value_decref(&bv);
