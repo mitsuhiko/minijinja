@@ -973,6 +973,16 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Expects the end of a block that opens a body.
+    ///
+    /// Like in Jinja2, a colon is accepted before the end of the block for
+    /// Python compatibility, such as in the line statement `# for x in seq:`.
+    fn expect_body_start(&mut self) -> Result<(), Error> {
+        skip_token!(self, Token::Colon);
+        expect_token!(self, Token::BlockEnd, "end of block");
+        Ok(())
+    }
+
     fn parse_for_stmt(&mut self) -> Result<ast::ForLoop<'a>, Error> {
         #[cfg(feature = "loop_controls")]
         let old_in_loop = std::mem::replace(&mut self.in_loop, true);
@@ -985,10 +995,10 @@ impl<'a> Parser<'a> {
             None
         };
         let recursive = skip_token!(self, Token::Ident("recursive"));
-        expect_token!(self, Token::BlockEnd, "end of block");
+        ok!(self.expect_body_start());
         let body = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endfor" | "else"))));
         let else_body = if skip_token!(self, Token::Ident("else")) {
-            expect_token!(self, Token::BlockEnd, "end of block");
+            ok!(self.expect_body_start());
             ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endfor"))))
         } else {
             Vec::new()
@@ -1010,12 +1020,12 @@ impl<'a> Parser<'a> {
 
     fn parse_if_cond(&mut self) -> Result<ast::IfCond<'a>, Error> {
         let expr = ok!(self.parse_expr_noif());
-        expect_token!(self, Token::BlockEnd, "end of block");
+        ok!(self.expect_body_start());
         let true_body =
             ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endif" | "else" | "elif"))));
         let false_body = match ok!(self.stream.next()) {
             Some((Token::Ident("else"), _)) => {
-                expect_token!(self, Token::BlockEnd, "end of block");
+                ok!(self.expect_body_start());
                 let rv = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endif"))));
                 ok!(self.stream.next());
                 rv
@@ -1062,13 +1072,13 @@ impl<'a> Parser<'a> {
     fn parse_set(&mut self) -> Result<SetParseResult<'a>, Error> {
         let target = ok!(self.parse_assignment(true));
 
-        if matches_token!(self, Token::BlockEnd | Token::Pipe) {
+        if matches_token!(self, Token::BlockEnd | Token::Pipe | Token::Colon) {
             let filter = if skip_token!(self, Token::Pipe) {
                 Some(ok!(self.parse_filter_chain()))
             } else {
                 None
             };
-            expect_token!(self, Token::BlockEnd, "end of block");
+            ok!(self.expect_body_start());
             let body = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endset"))));
             ok!(self.stream.next());
             Ok(SetParseResult::SetBlock(ast::SetBlock {
@@ -1126,7 +1136,7 @@ impl<'a> Parser<'a> {
             syntax_error!("block '{}' defined twice", name);
         }
 
-        expect_token!(self, Token::BlockEnd, "end of block");
+        ok!(self.expect_body_start());
         let body = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endblock"))));
         ok!(self.stream.next());
 
@@ -1162,7 +1172,7 @@ impl<'a> Parser<'a> {
     }
     fn parse_auto_escape(&mut self) -> Result<ast::AutoEscape<'a>, Error> {
         let enabled = ok!(self.parse_expr());
-        expect_token!(self, Token::BlockEnd, "end of block");
+        ok!(self.expect_body_start());
         let body = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endautoescape"))));
         ok!(self.stream.next());
         Ok(ast::AutoEscape { enabled, body })
@@ -1171,7 +1181,7 @@ impl<'a> Parser<'a> {
     fn parse_filter_chain(&mut self) -> Result<ast::Expr<'a>, Error> {
         let mut filter = None;
 
-        while !matches_token!(self, Token::BlockEnd) {
+        while !matches_token!(self, Token::BlockEnd | Token::Colon) {
             if filter.is_some() {
                 expect_token!(self, Token::Pipe, "`|`");
             }
@@ -1198,7 +1208,7 @@ impl<'a> Parser<'a> {
         let start = self.stream.current_span();
         let filter = ok!(self.parse_filter_chain());
         let filter_span = self.stream.expand_span(start);
-        expect_token!(self, Token::BlockEnd, "end of block");
+        ok!(self.expect_body_start());
         let body = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endfilter"))));
         ok!(self.stream.next());
         Ok(ast::FilterBlock {
@@ -1319,7 +1329,7 @@ impl<'a> Parser<'a> {
         defaults: Vec<ast::Expr<'a>>,
         name: Option<&'a str>,
     ) -> Result<ast::Macro<'a>, Error> {
-        expect_token!(self, Token::BlockEnd, "end of block");
+        ok!(self.expect_body_start());
         #[cfg(feature = "loop_controls")]
         let old_in_loop = std::mem::replace(&mut self.in_loop, false);
         #[cfg(feature = "multi_template")]

@@ -352,3 +352,57 @@ fn test_do_accepts_any_expression() {
     assert_eq!(rendered, "after");
     assert_eq!(calls.lock().unwrap().as_slice(), ["some_call"]);
 }
+
+#[test]
+fn test_colon_before_end_of_block() {
+    let mut env = Environment::new();
+    env.add_template("macros.txt", "{% macro m(): %}{{ caller() }}{% endmacro %}")
+        .unwrap();
+
+    for (source, expected) in [
+        ("{% if true: %}Y{% endif %}", "Y"),
+        ("{% if false %}{% elif true: %}E{% endif %}", "E"),
+        ("{% if false %}{% else: %}E{% endif %}", "E"),
+        ("{% for i in [1, 2]: %}{{ i }}{% endfor %}", "12"),
+        ("{% for i in []: %}{% else: %}E{% endfor %}", "E"),
+        ("{% for i in [1] if i recursive: %}{{ i }}{% endfor %}", "1"),
+        ("{% set x: %}x{% endset %}{{ x }}", "x"),
+        ("{% set x | upper: %}x{% endset %}{{ x }}", "X"),
+        ("{% filter upper: %}x{% endfilter %}", "X"),
+        ("{% block b: %}B{% endblock %}", "B"),
+        ("{% autoescape true: %}a{% endautoescape %}", "a"),
+        (
+            "{% from 'macros.txt' import m %}{% call m(): %}C{% endcall %}",
+            "C",
+        ),
+    ] {
+        assert_eq!(
+            env.render_str(source, ()).unwrap(),
+            expected,
+            "source: {source}"
+        );
+    }
+
+    for source in [
+        "{% if true:: %}{% endif %}",
+        "{% set x: 1 %}",
+        "{% set x = 1: %}",
+        "{% with a = 1: %}{% endwith %}",
+    ] {
+        assert!(env.render_str(source, ()).is_err(), "source: {source}");
+    }
+
+    env.set_syntax(
+        minijinja::syntax::SyntaxConfig::builder()
+            .line_statement_prefix("#")
+            .build()
+            .unwrap(),
+    );
+    let rendered = env
+        .render_str(
+            "<ul>\n# for href, caption in [('a.html', 'A'), ('b.html', 'B')]:\n  <li>{{ caption }}\n# endfor\n</ul>",
+            (),
+        )
+        .unwrap();
+    assert_eq!(rendered, "<ul>\n  <li>A\n  <li>B\n</ul>");
+}

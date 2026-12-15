@@ -196,6 +196,16 @@ func (p *Parser) skip(typ lexer.TokenType) bool {
 	return false
 }
 
+// expectBodyStart expects the end of a block that opens a body.
+//
+// Like in Jinja2, a colon is accepted before the end of the block for
+// Python compatibility, such as in the line statement `# for x in seq:`.
+func (p *Parser) expectBodyStart() *Error {
+	p.skip(lexer.TokenColon)
+	_, err := p.expect(lexer.TokenBlockEnd, "end of block")
+	return err
+}
+
 func (p *Parser) skipKeyword(kw string) bool {
 	if tok := p.current(); tok != nil && tok.Type == lexer.TokenIdent && tok.Value == kw {
 		p.advance()
@@ -1173,7 +1183,7 @@ func (p *Parser) parseForStmt() (*ForLoop, *Error) {
 
 	recursive := p.skipKeyword("recursive")
 
-	if _, err := p.expect(lexer.TokenBlockEnd, "end of block"); err != nil {
+	if err := p.expectBodyStart(); err != nil {
 		return nil, err
 	}
 
@@ -1186,7 +1196,7 @@ func (p *Parser) parseForStmt() (*ForLoop, *Error) {
 
 	var elseBody []Stmt
 	if p.skipKeyword("else") {
-		if _, err := p.expect(lexer.TokenBlockEnd, "end of block"); err != nil {
+		if err := p.expectBodyStart(); err != nil {
 			return nil, err
 		}
 		elseBody, err = p.subparse(func(tok lexer.Token) bool {
@@ -1214,7 +1224,7 @@ func (p *Parser) parseIfCond() (*IfCond, *Error) {
 		return nil, err
 	}
 
-	if _, err := p.expect(lexer.TokenBlockEnd, "end of block"); err != nil {
+	if err := p.expectBodyStart(); err != nil {
 		return nil, err
 	}
 
@@ -1230,7 +1240,7 @@ func (p *Parser) parseIfCond() (*IfCond, *Error) {
 	if tok != nil && tok.Type == lexer.TokenIdent {
 		switch tok.Value {
 		case "else":
-			if _, err := p.expect(lexer.TokenBlockEnd, "end of block"); err != nil {
+			if err := p.expectBodyStart(); err != nil {
 				return nil, err
 			}
 			falseBody, err = p.subparse(func(tok lexer.Token) bool {
@@ -1320,7 +1330,7 @@ func (p *Parser) parseSet(span Span) (Stmt, *Error) {
 	}
 
 	// Check for set block ({% set x %}...{% endset %})
-	if p.matchesAny(lexer.TokenBlockEnd, lexer.TokenPipe) {
+	if p.matchesAny(lexer.TokenBlockEnd, lexer.TokenPipe, lexer.TokenColon) {
 		var filter Expr
 		if p.skip(lexer.TokenPipe) {
 			filter, err = p.parseFilterChain()
@@ -1328,7 +1338,7 @@ func (p *Parser) parseSet(span Span) (Stmt, *Error) {
 				return nil, err
 			}
 		}
-		if _, err := p.expect(lexer.TokenBlockEnd, "end of block"); err != nil {
+		if err := p.expectBodyStart(); err != nil {
 			return nil, err
 		}
 		body, err := p.subparse(func(tok lexer.Token) bool {
@@ -1390,7 +1400,7 @@ func (p *Parser) parseBlockExpr() (Expr, *Error) {
 func (p *Parser) parseFilterChain() (Expr, *Error) {
 	var filter Expr
 
-	for !p.matches(lexer.TokenBlockEnd) {
+	for !p.matchesAny(lexer.TokenBlockEnd, lexer.TokenColon) {
 		if filter != nil {
 			if _, err := p.expect(lexer.TokenPipe, "`|`"); err != nil {
 				return nil, err
@@ -1422,7 +1432,7 @@ func (p *Parser) parseAutoEscape() (*AutoEscape, *Error) {
 		return nil, err
 	}
 
-	if _, err := p.expect(lexer.TokenBlockEnd, "end of block"); err != nil {
+	if err := p.expectBodyStart(); err != nil {
 		return nil, err
 	}
 
@@ -1445,7 +1455,7 @@ func (p *Parser) parseFilterBlock() (*FilterBlock, *Error) {
 	}
 	filterSpan := p.expandSpan(start)
 
-	if _, err := p.expect(lexer.TokenBlockEnd, "end of block"); err != nil {
+	if err := p.expectBodyStart(); err != nil {
 		return nil, err
 	}
 
@@ -1488,7 +1498,7 @@ func (p *Parser) parseBlock() (*Block, *Error) {
 	}
 	p.blocks[name] = true
 
-	if _, err := p.expect(lexer.TokenBlockEnd, "end of block"); err != nil {
+	if err := p.expectBodyStart(); err != nil {
 		return nil, err
 	}
 
@@ -1683,7 +1693,7 @@ func (p *Parser) parseMacroArgsAndDefaults(args, defaults *[]Expr) *Error {
 }
 
 func (p *Parser) parseMacroOrCallBlockBody(args, defaults []Expr, name string) (*Macro, *Error) {
-	if _, err := p.expect(lexer.TokenBlockEnd, "end of block"); err != nil {
+	if err := p.expectBodyStart(); err != nil {
 		return nil, err
 	}
 
