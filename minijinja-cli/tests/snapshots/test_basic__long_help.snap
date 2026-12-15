@@ -217,9 +217,9 @@ Template Behavior:
           variable-start={{
           variable-end=}}
           comment-start={#
-          comment-end=%}
+          comment-end=#}
           line-statement-prefix=
-          line-statement-comment=
+          line-comment-prefix=
 
           Example: minijinja-cli -svariable-start='${' -svariable-end='}'
 
