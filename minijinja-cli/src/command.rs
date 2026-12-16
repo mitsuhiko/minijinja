@@ -312,7 +312,7 @@ pub static CLI: Cli<Arg> = Cli::new("minijinja-cli")
             .help("Changes a syntax feature (feature=value) \
                 [possible features: block-start, block-end, variable-start, variable-end, \
                 comment-start, comment-end, line-statement-prefix, \
-                line-statement-comment]")
+                line-comment-prefix]")
             .long_help("\
                 Changes a syntax feature.\n\n\
                 \
@@ -326,9 +326,9 @@ pub static CLI: Cli<Arg> = Cli::new("minijinja-cli")
                 variable-start={{\n\
                 variable-end=}}\n\
                 comment-start={#\n\
-                comment-end=%}\n\
+                comment-end=#}\n\
                 line-statement-prefix=\n\
-                line-statement-comment=\n\n\
+                line-comment-prefix=\n\n\
                 \
                 Example: minijinja-cli -svariable-start='${' -svariable-end='}'\n\n\
                 \

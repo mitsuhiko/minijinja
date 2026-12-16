@@ -704,6 +704,46 @@ fn test_stdin_template() {
 }
 
 #[test]
+fn test_syntax_features_from_help() {
+    let help = cli().arg("--help").output().unwrap();
+    let help = String::from_utf8_lossy(&help.stdout);
+    let features = help
+        .split_once("[possible features:")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .unwrap()
+        .0
+        .split(',')
+        .map(|x| x.split_whitespace().collect::<String>())
+        .collect::<Vec<_>>();
+    assert_eq!(features.len(), 8);
+
+    for feature in features {
+        let value = match feature.as_str() {
+            "block-start" => "{%",
+            "block-end" => "%}",
+            "variable-start" => "{{",
+            "variable-end" => "}}",
+            "comment-start" => "{#",
+            "comment-end" => "#}",
+            _ => "",
+        };
+        let output = cli()
+            .arg("-s")
+            .arg(format!("{feature}={value}"))
+            .arg("--template")
+            .arg("ok")
+            .arg("")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "syntax feature {feature} from --help is not accepted: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
 fn test_line_statement() {
     let tmpl = file_with_contents("# for item in seq\n  {{ item }}\n# endfor");
     let input = file_with_contents_and_ext(r#"{"seq": [1, 2, 3]}"#, ".json");
