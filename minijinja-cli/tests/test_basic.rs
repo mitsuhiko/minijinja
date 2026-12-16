@@ -704,6 +704,24 @@ fn test_stdin_template() {
 }
 
 #[test]
+fn test_stdin_template_and_data() {
+    assert_cmd_snapshot!(
+        cli()
+            .arg("-")
+            .arg("-")
+            .arg("--format=json")
+            .pass_stdin(r#"{"foo": "bar"}"#),
+        @r###"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+
+    ----- stderr -----
+    error: invalid operation: cannot load template from stdin when data is from stdin
+    "###);
+}
+
+#[test]
 fn test_line_statement() {
     let tmpl = file_with_contents("# for item in seq\n  {{ item }}\n# endfor");
     let input = file_with_contents_and_ext(r#"{"seq": [1, 2, 3]}"#, ".json");
