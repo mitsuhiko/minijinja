@@ -380,8 +380,13 @@ MINIJINJA_API bool mj_value_append(struct mj_value *slf, struct mj_value value);
 
 /*
  If the value is a string or bytes, returns it the pointer
+ to it, and the length.
+
+ The value is passed by pointer as short strings are stored inline
+ in the value.  The returned pointer is only valid as long as the
+ value is alive and not modified.
  */
-MINIJINJA_API const char *mj_value_as_bytes(struct mj_value value, uintptr_t *len_out);
+MINIJINJA_API const char *mj_value_as_bytes(const struct mj_value *value, uintptr_t *len_out);
 
 /*
  Extracts a float from the value

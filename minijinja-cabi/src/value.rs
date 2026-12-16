@@ -298,10 +298,18 @@ ffi_fn! {
     /// If the value is a string or bytes, returns it the pointer
     /// to it, and the length.
     ///
+    /// The value is passed by pointer as short strings are stored inline
+    /// in the value.  The returned pointer is only valid as long as the
+    /// value is alive and not modified.
+    ///
     /// Note that strings are not null terminated.  If you need that, use
     /// `mj_value_to_str` which will also stringify non string values.
-    unsafe fn mj_value_as_bytes(_scope, value: mj_value, len_out: &mut usize) -> *const c_char {
-        if let Some(bytes) = value.as_bytes() {
+    unsafe fn mj_value_as_bytes(
+        _scope,
+        value: *const mj_value,
+        len_out: &mut usize
+    ) -> *const c_char {
+        if let Some(bytes) = value.as_ref().and_then(|value| value.as_bytes()) {
             *len_out = bytes.len();
             bytes.as_ptr() as *const c_char
         } else {
