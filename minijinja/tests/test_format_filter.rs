@@ -455,3 +455,34 @@ fn test_format_error() {
     assert!(eval_err_expr("'% %s' | format('arg')")
         .contains("invalid conversion type '%' in format spec"));
 }
+
+#[test]
+fn test_format_utf8_keys() {
+    use minijinja::formatting::{format as format_value, FormatStyle};
+
+    let env = Environment::new();
+    let mapping = "{ 'café': 'ok', '日本語': 42, '🚀': 'launch' }";
+    assert_eq!(
+        eval_expr(&env, &format!("'%(café)s' | format({mapping})")),
+        "ok"
+    );
+    assert_eq!(
+        eval_expr(&env, &format!("'%(日本語)d %(🚀)s' | format({mapping})")),
+        "42 launch"
+    );
+
+    let map_val = Value::from(std::collections::BTreeMap::from([
+        ("café", "ok"),
+        ("🚀", "launch"),
+    ]));
+    assert_eq!(
+        format_value(FormatStyle::StrFormat, "{0[café]} {0[🚀]}", &[map_val]).unwrap(),
+        "ok launch"
+    );
+
+    assert!(eval_err_expr("'%(é' | format({})").contains("incomplete format key"));
+    let err = format_value(FormatStyle::StrFormat, "{0[é", &[Value::from(())])
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("incomplete format key"));
+}
