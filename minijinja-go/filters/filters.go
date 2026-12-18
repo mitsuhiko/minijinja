@@ -2396,7 +2396,7 @@ func FilterMap(state State, val value.Value, args []value.Value, kwargs map[stri
 	var result []value.Value
 	for _, item := range items {
 		var mapped value.Value
-		if !attrValue.IsUndefined() {
+		if len(args) == 0 && !attrValue.IsUndefined() {
 			// Attribute mapping with dot notation support
 			if attrName != "" {
 				mapped = getDeepAttr(item, attrName)

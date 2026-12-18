@@ -2355,14 +2355,17 @@ mod builtins {
     ) -> Result<Vec<Value>, Error> {
         let mut rv = Vec::with_capacity(untrusted_size_hint(value.len().unwrap_or(0)));
 
-        // attribute mapping
         let args = args.into_values();
+        let filter_kwargs = args.last().filter(|arg| Kwargs::is_kwargs(arg));
         let (args, kwargs): (&[Value], Kwargs) = crate::value::from_args(&args)?;
 
-        if let Some(attr) = ok!(kwargs.get::<Option<Value>>("attribute")) {
-            if !args.is_empty() {
-                return Err(Error::from(ErrorKind::TooManyArguments));
-            }
+        // A positional filter name takes precedence over attribute mapping.
+        let attr = if args.is_empty() {
+            ok!(kwargs.get::<Option<Value>>("attribute"))
+        } else {
+            None
+        };
+        if let Some(attr) = attr {
             let default = if kwargs.has("default") {
                 ok!(kwargs.get::<Value>("default"))
             } else {
@@ -2409,6 +2412,7 @@ mod builtins {
             let new_args = Some(value.clone())
                 .into_iter()
                 .chain(args.iter().skip(1).cloned())
+                .chain(filter_kwargs.cloned())
                 .collect::<Vec<_>>();
             ok!(state.charge_call(&new_args));
             let mapped = ok!(filter.call(state, &new_args));
