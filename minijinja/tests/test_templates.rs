@@ -811,6 +811,21 @@ fn test_with_undeclared_variables() {
 }
 
 #[test]
+fn test_undeclared_variables_slice() {
+    let env = Environment::new();
+    let t = env
+        .template_from_str("{{ items[1:] }}{{ other[a:b:c] }}")
+        .unwrap();
+    assert_eq!(
+        t.undeclared_variables(false),
+        ["items", "other", "a", "b", "c"]
+            .into_iter()
+            .map(|x| x.to_string())
+            .collect()
+    );
+}
+
+#[test]
 fn test_block_fragments() {
     let mut env = Environment::new();
     env.add_template(
