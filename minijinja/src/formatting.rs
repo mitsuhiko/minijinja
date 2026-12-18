@@ -916,18 +916,8 @@ impl<'s> Cursor<'s> {
     }
 
     #[inline]
-    fn is_end(&self) -> bool {
-        self.source.len() == self.current_offset
-    }
-
-    #[inline]
     fn position(&self) -> usize {
         self.current_offset
-    }
-
-    #[inline]
-    fn source(&self) -> &'s str {
-        self.source
     }
 }
 
@@ -1091,25 +1081,20 @@ fn parse_type(cursor: &mut Cursor, style: FormatStyle) -> Result<Type, Error> {
 }
 
 fn parse_till<'s>(cursor: &mut Cursor<'s>, end_delim: u8) -> Result<&'s str, Error> {
+    debug_assert!(end_delim.is_ascii());
     let start = cursor.position();
-    loop {
-        if cursor.advance_if(end_delim) {
-            break;
-        } else if cursor.is_end() {
-            return Err(Error::new(
-                ErrorKind::InvalidOperation,
-                format!(
-                    "incomplete format key at offset {}; missing closing '{}'",
-                    start, end_delim as char
-                ),
-            ));
-        } else {
-            cursor.advance(1);
-        }
-    }
-    // don't include the closing delimiter
-    let end = cursor.position() - 1;
-    Ok(&cursor.source()[start..end])
+    let Some(offset) = cursor.rest_bytes().iter().position(|&b| b == end_delim) else {
+        return Err(Error::new(
+            ErrorKind::InvalidOperation,
+            format!(
+                "incomplete format key at offset {}; missing closing '{}'",
+                start, end_delim as char
+            ),
+        ));
+    };
+    let key = cursor.advance(offset);
+    cursor.advance(1);
+    Ok(key)
 }
 
 mod printf_style {
