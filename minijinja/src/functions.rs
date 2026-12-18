@@ -380,6 +380,10 @@ impl fmt::Debug for BoxedFunction {
 }
 
 impl Object for BoxedFunction {
+    fn is_callable(self: &Arc<Self>) -> bool {
+        true
+    }
+
     fn repr(self: &Arc<Self>) -> ObjectRepr {
         ObjectRepr::Plain
     }

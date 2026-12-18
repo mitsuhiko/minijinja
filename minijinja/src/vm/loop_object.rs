@@ -147,6 +147,10 @@ impl fmt::Debug for Loop {
 }
 
 impl Object for Loop {
+    fn is_callable(self: &Arc<Self>) -> bool {
+        true
+    }
+
     fn call(self: &Arc<Self>, _state: &mut State, _args: &[Value]) -> Result<Value, Error> {
         // this could happen if a filter or some other code where to get hold
         // on the loop and try to call it.  The template execution itself will

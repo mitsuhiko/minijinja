@@ -79,6 +79,16 @@ pub fn is_defined(v: &Value) -> bool {
     !v.is_undefined()
 }
 
+/// Checks whether a value advertises a call operation without executing it.
+///
+/// ```jinja
+/// {{ range is callable }} -> true
+/// {{ 42 is callable }} -> false
+/// ```
+pub fn is_callable(v: &Value) -> bool {
+    v.is_callable()
+}
+
 /// Checks if a value is none.
 ///
 /// ```jinja
@@ -523,3 +533,81 @@ mod builtins {
 
 #[cfg(feature = "builtins")]
 pub use self::builtins::*;
+
+#[cfg(test)]
+mod callable_capability_tests {
+    use crate::value::{Object, ObjectRepr};
+    use crate::{Environment, Value};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    #[derive(Debug)]
+    struct Opaque;
+    impl Object for Opaque {
+        fn repr(self: &Arc<Self>) -> ObjectRepr {
+            ObjectRepr::Plain
+        }
+    }
+    #[derive(Debug)]
+    struct Callable(Arc<AtomicUsize>);
+    impl Object for Callable {
+        fn is_callable(self: &Arc<Self>) -> bool {
+            true
+        }
+        fn call(
+            self: &Arc<Self>,
+            _: &mut crate::State<'_, '_>,
+            _: &[Value],
+        ) -> Result<Value, crate::Error> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Err(crate::Error::new(
+                crate::ErrorKind::InvalidOperation,
+                "actual call refused",
+            ))
+        }
+    }
+    #[test]
+    fn availability_does_not_probe_or_infer_plain_objects() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let value = Value::from_object(Callable(calls.clone()));
+        assert!(value.is_callable());
+        assert!(Value::from_function(|_: u32| 1).is_callable());
+        for plain in [
+            Value::from_object(Opaque),
+            Value::from(42),
+            Value::from("x"),
+            Value::from(()),
+            Value::UNDEFINED,
+            Value::from(vec![1, 2]),
+        ] {
+            assert!(!plain.is_callable());
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let env = Environment::new();
+        let template = env
+            .template_from_str("{{ f is callable }}|{{ opaque is callable }}")
+            .unwrap();
+        assert_eq!(
+            template
+                .render(crate::context!(f=>value,opaque=>Value::from_object(Opaque)))
+                .unwrap(),
+            "True|False"
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+    }
+
+    #[cfg(all(feature = "macros", feature = "builtins"))]
+    #[test]
+    fn macro_and_builtin_callable_tests_have_no_side_effects() {
+        let env = Environment::new();
+        let template = env
+            .template_from_str(concat!(
+                "{% macro m(x) %}{{ raise_exception('must not execute') }}{% endmacro %}",
+                "{{ m is callable }}|{{ range is callable }}|",
+                "{% for n in [1] %}{{ loop is callable }}{% endfor %}",
+            ))
+            .unwrap();
+        assert_eq!(template.render(()).unwrap(), "True|True|True");
+    }
+}

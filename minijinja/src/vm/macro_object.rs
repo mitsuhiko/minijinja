@@ -100,6 +100,10 @@ impl Macro {
 }
 
 impl Object for Macro {
+    fn is_callable(self: &Arc<Self>) -> bool {
+        true
+    }
+
     fn enumerate(self: &Arc<Self>) -> Enumerator {
         Enumerator::Str(&["name", "arguments", "caller"])
     }

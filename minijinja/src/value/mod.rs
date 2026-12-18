@@ -1869,6 +1869,15 @@ impl Value {
         }
     }
 
+    /// Returns whether the value advertises a call operation, without invoking it.
+    ///
+    /// Functions and macros are callable; successful invocation can still depend
+    /// on arguments and live execution state. Custom [`Object`] implementations
+    /// declare this through [`Object::is_callable`]. This never calls [`Object::call`].
+    pub fn is_callable(&self) -> bool {
+        self.as_object().is_some_and(|object| object.is_callable())
+    }
+
     /// Calls the value directly.
     ///
     /// If the value holds a function or macro, this invokes it.  Note that in
