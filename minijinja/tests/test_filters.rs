@@ -908,3 +908,28 @@ fn test_case_conversions() {
         assert_eq!(rv.as_str(), Some(expected), "{filter}({input:?})");
     }
 }
+
+#[test]
+fn map_forwards_named_filter_keyword_arguments() {
+    let env = Environment::new();
+    for (template, expected) in [
+        (
+            r#"{{ ["aaa", "aaaa"]|map("replace", "a", "x", count=1)|join(",") }}"#,
+            "xaa,xaaa",
+        ),
+        (
+            r#"{{ [[{"name": "Zoe"}, {"name": "Amy"}]]|map("sort", attribute="name")|first|map(attribute="name", default="Unknown")|join(",") }}"#,
+            "Amy,Zoe",
+        ),
+        (
+            r#"{{ [{"name": "Amy"}, {}]|map(attribute="name", default="Unknown")|join(",") }}"#,
+            "Amy,Unknown",
+        ),
+    ] {
+        let rendered = env.render_str(template, ());
+        assert_eq!(
+            rendered.unwrap_or_else(|err| panic!("{template}: {err}")),
+            expected
+        );
+    }
+}

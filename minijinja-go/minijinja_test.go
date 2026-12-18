@@ -2668,3 +2668,23 @@ func TestTitleFilterWordBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestMapForwardsNamedFilterAttribute(t *testing.T) {
+	env := NewEnvironment()
+	for _, tt := range []struct {
+		template string
+		want     string
+	}{
+		{`{{ [[{"name": "Zoe"}, {"name": "Amy"}]]|map("sort", attribute="name")|first|map(attribute="name")|join(",") }}`, "Amy,Zoe"},
+		{`{{ [{"name": "Amy"}, {}]|map(attribute="name", default="Unknown")|join(",") }}`, "Amy,Unknown"},
+	} {
+		tmpl, err := env.TemplateFromString(tt.template)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := tmpl.Render(nil)
+		if err != nil || got != tt.want {
+			t.Errorf("%q: got %q, %v; want %q", tt.template, got, err, tt.want)
+		}
+	}
+}
