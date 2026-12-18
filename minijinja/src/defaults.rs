@@ -192,6 +192,7 @@ fn build_builtin_tests() -> BTreeMap<Cow<'static, str>, Value> {
         Value::from_function(tests::is_undefined),
     );
     rv.insert("defined".into(), Value::from_function(tests::is_defined));
+    rv.insert("callable".into(), Value::from_function(tests::is_callable));
     rv.insert("none".into(), Value::from_function(tests::is_none));
     let is_safe = Value::from_function(tests::is_safe);
     rv.insert("safe".into(), is_safe.clone());

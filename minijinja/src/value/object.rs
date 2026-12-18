@@ -230,6 +230,16 @@ pub trait Object: fmt::Debug + Send + Sync {
         self.enumerator_len() != Some(0)
     }
 
+    /// Whether this object exposes a call operation, without invoking it.
+    ///
+    /// Custom objects implementing [`Object::call`] must also override this to
+    /// return true if they should be recognized by [`Value::is_callable`] and
+    /// the Jinja `callable` test. It does not promise that a call with particular
+    /// arguments or a particular execution state will succeed.
+    fn is_callable(self: &Arc<Self>) -> bool {
+        false
+    }
+
     /// The engine calls this to invoke the object itself.
     ///
     /// The default implementation returns an
@@ -908,6 +918,8 @@ type_erase! {
         fn enumerate(&self) -> Enumerator;
 
         fn is_true(&self) -> bool;
+
+        fn is_callable(&self) -> bool;
 
         fn enumerator_len(&self) -> Option<usize>;
 
