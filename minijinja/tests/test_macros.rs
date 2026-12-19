@@ -429,6 +429,18 @@ fn test_macro_debug_includes_enclosed_variables() {
 }
 
 #[test]
+fn test_macro_encloses_sliced_variable() {
+    let env = Environment::new();
+    let rv = env
+        .render_str(
+            "{% with items = [1, 2, 3] %}{% macro test() %}{{ items[1:] }}{% endmacro %}{{ test() }}{% endwith %}",
+            (),
+        )
+        .unwrap();
+    assert_eq!(rv, "[2, 3]");
+}
+
+#[test]
 fn test_macro_reuses_mutable_state() {
     #[derive(Default)]
     struct CallCount(usize);
