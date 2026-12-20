@@ -744,6 +744,42 @@ fn test_sort_strings() {
 }
 
 #[test]
+#[cfg(feature = "unicode")]
+fn test_case_insensitive_compare_uses_lowercase() {
+    // Jinja2 compares strings case insensitively with `str.lower()`.  Unlike
+    // Unicode case folding, lowercasing keeps the sharp s and applies the
+    // final sigma rule.
+    let env = Environment::new();
+    for (source, expected) in [
+        (
+            "{{ ['\u{df}', 'ss', 't']|sort|join(',') }}",
+            "ss,t,\u{df}",
+        ),
+        ("{{ ['\u{df}', 't']|max }}", "\u{df}"),
+        ("{{ ['\u{df}', 't']|min }}", "t"),
+        (
+            "{{ [{'n': '\u{df}'}, {'n': 't'}]|sort(attribute='n')|map(attribute='n')|join(',') }}",
+            "t,\u{df}",
+        ),
+        (
+            "{{ ['Z\u{3bc}', 'Z\u{3a3}', 'Z\u{3c2}']|sort|join(',') }}",
+            "Z\u{3bc},Z\u{3a3},Z\u{3c2}",
+        ),
+        (
+            "{% for g in [{'n': '\u{3a3}'}, {'n': '\u{3c3}'}]|groupby('n') %}{{ g.grouper }}:{{ g.list|length }};{% endfor %}",
+            "\u{3a3}:2;",
+        ),
+        (
+            "{{ {'\u{df}': 1, 't': 2}|dictsort|map('first')|join(',') }}",
+            "t,\u{df}",
+        ),
+    ] {
+        let tmpl = env.template_from_str(source).unwrap();
+        assert_eq!(tmpl.render(context!()).unwrap(), expected, "{source}");
+    }
+}
+
+#[test]
 #[cfg(feature = "json")]
 fn test_tojson_uses_jinja_spacing() {
     let env = Environment::new();
