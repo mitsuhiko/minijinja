@@ -564,12 +564,105 @@ mod builtins {
         }
     }
 
+    /// Compares two strings case insensitively the way Jinja2 and Python do, by
+    /// comparing the lowercased strings (`str::to_lowercase`).  Unicode case
+    /// folding would give a different order here, because it turns the sharp s
+    /// into "ss" while lowercasing keeps it, and it does not apply the final
+    /// sigma rule.
+    ///
+    /// The lowercased characters are produced lazily, so comparing ASCII
+    /// strings, or strings that differ early, does not allocate.
+    #[cfg(feature = "unicode")]
+    fn cmp_lowercase(a: &str, b: &str) -> Ordering {
+        let mut a_chars = LowerChars::new(a);
+        let mut b_chars = LowerChars::new(b);
+        loop {
+            match (a_chars.next(), b_chars.next()) {
+                (Some(x), Some(y)) => {
+                    if x != y {
+                        return x.cmp(&y);
+                    }
+                }
+                (None, None) => return Ordering::Equal,
+                (None, Some(_)) => return Ordering::Less,
+                (Some(_), None) => return Ordering::Greater,
+            }
+        }
+    }
+
+    /// Yields the characters of `s.to_lowercase()` one at a time.
+    ///
+    /// A character is lowercased on its own unless it is an uppercase sigma,
+    /// whose lowercase form depends on the surrounding characters (final
+    /// sigma).  In that case the string is lowercased as a whole and the
+    /// remaining characters are taken from that copy.
+    #[cfg(feature = "unicode")]
+    struct LowerChars<'a> {
+        s: &'a str,
+        pos: usize,
+        rest: std::vec::IntoIter<char>,
+        pending: [char; 3],
+        pending_len: usize,
+        pending_pos: usize,
+    }
+
+    #[cfg(feature = "unicode")]
+    impl<'a> LowerChars<'a> {
+        fn new(s: &'a str) -> Self {
+            LowerChars {
+                s,
+                pos: 0,
+                rest: Vec::new().into_iter(),
+                pending: ['\0'; 3],
+                pending_len: 0,
+                pending_pos: 0,
+            }
+        }
+    }
+
+    #[cfg(feature = "unicode")]
+    impl Iterator for LowerChars<'_> {
+        type Item = char;
+
+        fn next(&mut self) -> Option<char> {
+            if self.pending_pos < self.pending_len {
+                let c = self.pending[self.pending_pos];
+                self.pending_pos += 1;
+                return Some(c);
+            }
+            let c = match self.s[self.pos..].chars().next() {
+                Some(c) => c,
+                None => return self.rest.next(),
+            };
+            if c == '\u{3a3}' {
+                // The final sigma rule looks at the characters before the
+                // sigma, so lowercase the whole string and skip the part
+                // that was already yielded.
+                let done = self.s[..self.pos].to_lowercase().chars().count();
+                let tail: Vec<char> = self.s.to_lowercase().chars().skip(done).collect();
+                self.pos = self.s.len();
+                self.rest = tail.into_iter();
+                return self.rest.next();
+            }
+            self.pos += c.len_utf8();
+            let mut lower = c.to_lowercase();
+            let first = lower.next()?;
+            self.pending_len = 0;
+            self.pending_pos = 0;
+            for extra in lower {
+                self.pending[self.pending_len] = extra;
+                self.pending_len += 1;
+            }
+            Some(first)
+        }
+    }
+
     fn cmp_helper(a: &Value, b: &Value, case_sensitive: bool, reverse: bool) -> Ordering {
         let ordering = if !case_sensitive {
             if let (Some(a), Some(b)) = (a.as_str(), b.as_str()) {
                 #[cfg(feature = "unicode")]
                 {
-                    unicase::UniCase::new(a).cmp(&unicase::UniCase::new(b))
+                    cmp_lowercase(a, b)
                 }
                 #[cfg(not(feature = "unicode"))]
                 {
