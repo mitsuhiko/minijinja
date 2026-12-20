@@ -352,3 +352,25 @@ fn test_do_accepts_any_expression() {
     assert_eq!(rendered, "after");
     assert_eq!(calls.lock().unwrap().as_slice(), ["some_call"]);
 }
+
+#[cfg(feature = "multi_template")]
+#[test]
+fn test_import_rejects_invalid_alias() {
+    let mut env = Environment::new();
+    for source in [
+        "{% import 'foo' as 123 %}",
+        "{% import 'foo' as 'bar' %}",
+        "{% import 'foo' as (a, b) %}",
+        "{% import 'foo' as (m) %}",
+        "{% import 'foo' as ns.attr %}",
+        "{% import 'foo' as loop %}",
+        "{% import 'foo' as self %}",
+    ] {
+        let err = env.add_template("bad", source).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            minijinja::ErrorKind::SyntaxError,
+            "{source}: {err}"
+        );
+    }
+}

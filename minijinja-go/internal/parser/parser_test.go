@@ -125,3 +125,21 @@ func TestParserBasic(t *testing.T) {
 		t.Errorf("expected EmitRaw '!', got %T %v", tmpl.Children[2], tmpl.Children[2])
 	}
 }
+
+func TestParseImportInvalidAlias(t *testing.T) {
+	cases := []string{
+		"{% import 'x.html' as 123 %}",
+		"{% import 'x.html' as 'bar' %}",
+		"{% import 'x.html' as (a, b) %}",
+		"{% import 'x.html' as (m) %}",
+		"{% import 'x.html' as ns.attr %}",
+		"{% import 'x.html' as loop %}",
+		"{% import 'x.html' as self %}",
+	}
+	for _, src := range cases {
+		result := ParseDefault(src, "test.html")
+		if result.Err == nil {
+			t.Errorf("expected syntax error for %q, got nil", src)
+		}
+	}
+}

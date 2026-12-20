@@ -1238,7 +1238,7 @@ impl<'a> Parser<'a> {
     fn parse_import(&mut self) -> Result<ast::Import<'a>, Error> {
         let expr = ok!(self.parse_expr());
         expect_token!(self, Token::Ident("as"), "as");
-        let name = ok!(self.parse_expr());
+        let name = ok!(self.parse_assign_name(false));
         ok!(self.skip_context_marker());
         Ok(ast::Import { expr, name })
     }
