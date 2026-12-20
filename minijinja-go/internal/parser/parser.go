@@ -1565,7 +1565,7 @@ func (p *Parser) parseImport() (*Import, *Error) {
 		return nil, err
 	}
 
-	name, err := p.parseExpr()
+	name, err := p.parseAssignName(false)
 	if err != nil {
 		return nil, err
 	}

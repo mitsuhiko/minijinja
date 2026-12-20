@@ -361,7 +361,10 @@ fn test_import_rejects_invalid_alias() {
         "{% import 'foo' as 123 %}",
         "{% import 'foo' as 'bar' %}",
         "{% import 'foo' as (a, b) %}",
+        "{% import 'foo' as (m) %}",
+        "{% import 'foo' as ns.attr %}",
         "{% import 'foo' as loop %}",
+        "{% import 'foo' as self %}",
     ] {
         let err = env.add_template("bad", source).unwrap_err();
         assert_eq!(
