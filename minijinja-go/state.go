@@ -1790,11 +1790,13 @@ func (s *State) unpackTarget(target parser.Expr, val value.Value) error {
 		// Handle attribute assignment (e.g., ns.count = value)
 		obj, err := s.evalExpr(t.Expr)
 		if err != nil {
-			return nil
+			return err
 		}
-		if mutableObj, ok := obj.AsMutableObject(); ok {
-			mutableObj.SetAttr(t.Name, val)
+		mutableObj, ok := obj.AsMutableObject()
+		if !ok {
+			return NewError(ErrInvalidOperation, "can only assign to namespaces, not "+obj.Kind().String())
 		}
+		mutableObj.SetAttr(t.Name, val)
 	}
 	return nil
 }
