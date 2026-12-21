@@ -1280,15 +1280,17 @@ func (s *State) eval(tmpl *parser.Template) (string, error) {
 		}
 	}
 
+	// Collect all blocks from this template first, so that the parent
+	// templates and self can find them before they are rendered.
+	forEachBlock(tmpl.Children, func(block *parser.Block) {
+		s.blocks[block.Name] = &blockStack{
+			layers: []blockLayer{{body: block.Body, required: block.Required, name: s.name, source: s.source}},
+			index:  0,
+		}
+	})
+
 	if extendsStmt != nil {
-		// Collect all blocks from this (child) template first
 		for _, stmt := range tmpl.Children {
-			if block, ok := stmt.(*parser.Block); ok {
-				s.blocks[block.Name] = &blockStack{
-					layers: []blockLayer{{body: block.Body, required: block.Required, name: s.name, source: s.source}},
-					index:  0,
-				}
-			}
 			// Also process macros
 			if macro, ok := stmt.(*parser.Macro); ok {
 				s.macros[macro.Name] = newMacroDefinition(s, macro)
@@ -1949,19 +1951,19 @@ func (s *State) evalExtends(ext *parser.Extends) error {
 	}
 
 	// Collect parent blocks - add them as fallback layers
-	for _, stmt := range parentTmpl.compiled.ast.Children {
-		if block, ok := stmt.(*parser.Block); ok {
-			if bs, exists := s.blocks[block.Name]; exists {
-				// Append parent block to the end (child is at index 0)
-				bs.layers = append(bs.layers, blockLayer{body: block.Body, required: block.Required, name: parentName, source: parentSource})
-			} else {
-				// This is a parent-only block (no child override)
-				s.blocks[block.Name] = &blockStack{
-					layers: []blockLayer{{body: block.Body, required: block.Required, name: parentName, source: parentSource}},
-					index:  0,
-				}
+	forEachBlock(parentTmpl.compiled.ast.Children, func(block *parser.Block) {
+		if bs, exists := s.blocks[block.Name]; exists {
+			// Append parent block to the end (child is at index 0)
+			bs.layers = append(bs.layers, blockLayer{body: block.Body, required: block.Required, name: parentName, source: parentSource})
+		} else {
+			// This is a parent-only block (no child override)
+			s.blocks[block.Name] = &blockStack{
+				layers: []blockLayer{{body: block.Body, required: block.Required, name: parentName, source: parentSource}},
+				index:  0,
 			}
 		}
+	})
+	for _, stmt := range parentTmpl.compiled.ast.Children {
 		// Also collect macros from parent
 		if macro, ok := stmt.(*parser.Macro); ok {
 			if _, exists := s.macros[macro.Name]; !exists {
@@ -1990,6 +1992,33 @@ func (s *State) evalExtends(ext *parser.Extends) error {
 	}
 
 	return errExtendsExecuted
+}
+
+// forEachBlock calls f for every block in stmts, including blocks nested in
+// other blocks, loops and conditions.  Like in Rust and Jinja2, a template's
+// blocks are known up front no matter where they appear in it.
+func forEachBlock(stmts []parser.Stmt, f func(*parser.Block)) {
+	for _, stmt := range stmts {
+		switch st := stmt.(type) {
+		case *parser.Block:
+			f(st)
+			forEachBlock(st.Body, f)
+		case *parser.ForLoop:
+			forEachBlock(st.Body, f)
+			forEachBlock(st.ElseBody, f)
+		case *parser.IfCond:
+			forEachBlock(st.TrueBody, f)
+			forEachBlock(st.FalseBody, f)
+		case *parser.WithBlock:
+			forEachBlock(st.Body, f)
+		case *parser.SetBlock:
+			forEachBlock(st.Body, f)
+		case *parser.AutoEscape:
+			forEachBlock(st.Body, f)
+		case *parser.FilterBlock:
+			forEachBlock(st.Body, f)
+		}
+	}
 }
 
 // errExtendsExecuted signals that extends was executed

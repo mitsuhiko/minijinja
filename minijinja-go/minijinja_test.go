@@ -2024,6 +2024,43 @@ func TestTemplateExtendsMultipleLevels(t *testing.T) {
 	}
 }
 
+func TestNestedBlocks(t *testing.T) {
+	runTemplatesCases(t, []templatesCase{
+		{
+			name: "super in a block nested in a parent block",
+			templates: map[string]string{
+				"p": `{% block a %}A{% block b %}B{% endblock %}{% endblock %}`,
+				"t": `{% extends 'p' %}{% block b %}c{{ super() }}{% endblock %}`,
+			},
+			expected: "AcB",
+		},
+		{
+			name: "super in a block nested in a parent condition",
+			templates: map[string]string{
+				"p": `{% if true %}{% block b %}B{% endblock %}{% endif %}`,
+				"t": `{% extends 'p' %}{% block b %}c{{ super() }}{% endblock %}`,
+			},
+			expected: "cB",
+		},
+		{
+			name: "super through a block nested in an intermediate template",
+			templates: map[string]string{
+				"p": `{% block a %}A{% block b %}B{% endblock %}{% endblock %}`,
+				"m": `{% extends 'p' %}{% block a %}M{% block b %}m{{ super() }}{% endblock %}{% endblock %}`,
+				"t": `{% extends 'm' %}{% block b %}c{{ super() }}{% endblock %}`,
+			},
+			expected: "McmB",
+		},
+		{
+			name: "self with a block that is rendered later",
+			templates: map[string]string{
+				"t": `{% block a %}{{ self.b() }}{% endblock %}{% if true %}{% block b %}B{% endblock %}{% endif %}`,
+			},
+			expected: "BB",
+		},
+	})
+}
+
 func TestTemplateExtendsWithVariable(t *testing.T) {
 	env := NewEnvironment()
 	err := env.AddTemplate("base.html", `Hello {% block name %}World{% endblock %}!`)
