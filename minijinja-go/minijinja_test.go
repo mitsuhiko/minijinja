@@ -1724,6 +1724,31 @@ func TestSetStatement(t *testing.T) {
 	}
 }
 
+func TestSetAttrRequiresNamespace(t *testing.T) {
+	for _, tc := range []struct{ source, err string }{
+		{`{% set d = {} %}{% set d.x = 1 %}`, "can only assign to namespaces, not map"},
+		{`{% set s = "a" %}{% set s.x = 1 %}`, "can only assign to namespaces, not string"},
+		{`{% set missing.x = 1 %}`, "can only assign to namespaces, not undefined"},
+		{`{% set missing.x.y = 1 %}`, "undefined value"},
+	} {
+		tmpl, err := NewEnvironment().TemplateFromString(tc.source)
+		if err != nil {
+			t.Fatalf("parse error for %q: %v", tc.source, err)
+		}
+		if _, err := tmpl.Render(nil); err == nil || !strings.Contains(err.Error(), tc.err) {
+			t.Errorf("expected error %q for %q, got %v", tc.err, tc.source, err)
+		}
+	}
+
+	tmpl, err := NewEnvironment().TemplateFromString(`{% set ns = namespace() %}{% set ns.x = 1 %}{{ ns.x }}`)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if result, err := tmpl.Render(nil); err != nil || result != "1" {
+		t.Errorf("expected '1', got %q (%v)", result, err)
+	}
+}
+
 func TestWithBlock(t *testing.T) {
 	env := NewEnvironment()
 	tmpl, err := env.TemplateFromString("{% with x = 5, y = 10 %}{{ x + y }}{% endwith %}")
