@@ -41,6 +41,7 @@ type State struct {
 	depth             int
 	currentBlock      string                                  // name of block currently being rendered
 	loopRecurse       func(value.Value, bool) (string, error) // for recursive loops
+	loopDepth         int                                     // depth0 of a loop started here
 	undefinedBehavior UndefinedBehavior
 	temps             *tempStore
 	fuelTracker       *fuelTracker
@@ -833,9 +834,9 @@ func (s *State) callMacroWithValues(macro *parser.Macro, args []value.Value, kwa
 
 	// like in Rust, macros do not run in the block or loop they are called
 	// from, so they cannot call super() or recurse the loop.
-	oldBlock, oldRecurse := s.currentBlock, s.loopRecurse
-	s.currentBlock, s.loopRecurse = "", nil
-	defer func() { s.currentBlock, s.loopRecurse = oldBlock, oldRecurse }()
+	oldBlock, oldRecurse, oldLoopDepth := s.currentBlock, s.loopRecurse, s.loopDepth
+	s.currentBlock, s.loopRecurse, s.loopDepth = "", nil, 0
+	defer func() { s.currentBlock, s.loopRecurse, s.loopDepth = oldBlock, oldRecurse, oldLoopDepth }()
 
 	s.pushScope()
 	defer s.popScope()
@@ -1528,6 +1529,12 @@ func (s *State) evalForLoopPull(loop *parser.ForLoop, pull value.PullIterator) e
 	s.loopRecurse = nil
 	defer func() { s.loopRecurse = oldRecurse }()
 
+	// like in Rust, loop.depth only counts recursion, so loops nested in
+	// this one start at depth 0 again.
+	depth := s.loopDepth
+	s.loopDepth = 0
+	defer func() { s.loopDepth = depth }()
+
 	index := 0
 	prevItem := value.Undefined()
 	changedState := &loopChangedState{}
@@ -1561,7 +1568,7 @@ func (s *State) evalForLoopPull(loop *parser.ForLoop, pull value.PullIterator) e
 		loopObj := &loopObject{
 			index:        index,
 			length:       -1, // Unknown length
-			depth:        s.depth - 1,
+			depth:        depth,
 			items:        nil,
 			prevItem:     prevItem,
 			pullIter:     pull,
@@ -1648,6 +1655,15 @@ func (s *State) evalForLoopItems(loop *parser.ForLoop, items []value.Value) erro
 		s.depth--
 	}()
 
+	// like in Rust, loop.depth only counts recursion: a loop nested directly
+	// in a recursive loop is one level deeper, any other loop is at depth 0.
+	depth := s.loopDepth
+	s.loopDepth = 0
+	if loop.Recursive {
+		s.loopDepth = depth + 1
+	}
+	defer func() { s.loopDepth = depth }()
+
 	// Set up recursive loop function if needed
 	var oldRecurse func(value.Value, bool) (string, error)
 	if loop.Recursive {
@@ -1663,6 +1679,10 @@ func (s *State) evalForLoopItems(loop *parser.ForLoop, items []value.Value) erro
 
 			s.pushScope()
 			defer s.popScope()
+
+			nestedDepth := s.loopDepth
+			s.loopDepth = nestedDepth + 1
+			defer func() { s.loopDepth = nestedDepth }()
 
 			nestedItems, err := s.iterItems(iterValue)
 			if err != nil {
@@ -1699,7 +1719,7 @@ func (s *State) evalForLoopItems(loop *parser.ForLoop, items []value.Value) erro
 				loopObj := &loopObject{
 					index:        i,
 					length:       len(nestedItems),
-					depth:        s.depth - 1,
+					depth:        nestedDepth,
 					items:        nestedItems,
 					changedState: changedState,
 					recurseFn:    s.loopRecurse,
@@ -1752,7 +1772,7 @@ func (s *State) evalForLoopItems(loop *parser.ForLoop, items []value.Value) erro
 		loopObj := &loopObject{
 			index:        i,
 			length:       len(items),
-			depth:        s.depth - 1,
+			depth:        depth,
 			items:        items,
 			changedState: changedState,
 			recurseFn:    s.loopRecurse,
@@ -2124,6 +2144,7 @@ func (s *State) includeTemplate(name string) error {
 		macros:            s.macros,
 		out:               s.out,
 		depth:             s.depth,
+		loopDepth:         s.loopDepth,
 		undefinedBehavior: s.undefinedBehavior,
 		temps:             s.temps,
 		fuelTracker:       s.fuelTracker,
