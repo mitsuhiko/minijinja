@@ -407,6 +407,34 @@ func TestDivisionByZeroErrors(t *testing.T) {
 	}
 }
 
+func TestUnpackChecksLength(t *testing.T) {
+	for _, tc := range []struct{ source, err string }{
+		{`{% set a, b = [1] %}`, "wrong number of values to unpack"},
+		{`{% set a, b = [1, 2, 3] %}`, "wrong number of values to unpack"},
+		{`{% set a, b = 1 %}`, "cannot unpack non-iterable"},
+		{`{% set (a, b), c = [[1], 2] %}`, "wrong number of values to unpack"},
+		{`{% with (a, b) = [1] %}{% endwith %}`, "wrong number of values to unpack"},
+		{`{% for a, (b, c) in [[1, [2]]] %}{% endfor %}`, "wrong number of values to unpack"},
+		{`{% for a, (b, c) in [[1, 2]] %}{% endfor %}`, "cannot unpack non-iterable"},
+	} {
+		tmpl, err := NewEnvironment().TemplateFromString(tc.source)
+		if err != nil {
+			t.Fatalf("parse error for %q: %v", tc.source, err)
+		}
+		if _, err := tmpl.Render(nil); err == nil || !strings.Contains(err.Error(), tc.err) {
+			t.Errorf("expected error %q for %q, got %v", tc.err, tc.source, err)
+		}
+	}
+
+	tmpl, err := NewEnvironment().TemplateFromString(`{% set (a, b), c = [[1, 2], 3] %}{% for x, (y, z) in [[4, [5, 6]]] %}{{ a }}{{ b }}{{ c }}{{ x }}{{ y }}{{ z }}{% endfor %}`)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if result, err := tmpl.Render(nil); err != nil || result != "123456" {
+		t.Errorf("expected '123456', got %q (%v)", result, err)
+	}
+}
+
 func TestReplaceCountErrors(t *testing.T) {
 	for _, tc := range []struct{ source, err string }{
 		{`{{ "aaa"|replace("a", "b", "2") }}`, "cannot convert string to i64"},
