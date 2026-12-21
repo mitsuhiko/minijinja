@@ -1553,7 +1553,7 @@ func (s *State) evalForLoopPull(loop *parser.ForLoop, pull value.PullIterator) e
 			return err
 		}
 		s.resetScope()
-		if err := s.unpackLoopTarget(loop.Target, item); err != nil {
+		if err := s.unpackTarget(loop.Target, item); err != nil {
 			return err
 		}
 
@@ -1603,7 +1603,7 @@ func (s *State) evalForLoopItems(loop *parser.ForLoop, items []value.Value) erro
 		filtered := make([]value.Value, 0, len(items))
 		s.pushScope()
 		for _, item := range items {
-			if err := s.unpackLoopTarget(loop.Target, item); err != nil {
+			if err := s.unpackTarget(loop.Target, item); err != nil {
 				s.popScope()
 				return err
 			}
@@ -1691,7 +1691,7 @@ func (s *State) evalForLoopItems(loop *parser.ForLoop, items []value.Value) erro
 					return "", err
 				}
 				s.resetScope()
-				if err := s.unpackLoopTarget(loop.Target, nestedItems[i]); err != nil {
+				if err := s.unpackTarget(loop.Target, nestedItems[i]); err != nil {
 					s.out = oldOut
 					return "", err
 				}
@@ -1744,7 +1744,7 @@ func (s *State) evalForLoopItems(loop *parser.ForLoop, items []value.Value) erro
 			return err
 		}
 		s.resetScope()
-		if err := s.unpackLoopTarget(loop.Target, items[i]); err != nil {
+		if err := s.unpackTarget(loop.Target, items[i]); err != nil {
 			return err
 		}
 
@@ -1785,6 +1785,12 @@ func (s *State) unpackTarget(target parser.Expr, val value.Value) error {
 		if err != nil {
 			return err
 		}
+		if items == nil {
+			return NewError(ErrInvalidOperation, "cannot unpack non-iterable")
+		}
+		if len(items) != len(t.Items) {
+			return NewError(ErrInvalidOperation, "wrong number of values to unpack")
+		}
 		return s.unpackItems(t, items)
 	case *parser.GetAttr:
 		// Handle attribute assignment (e.g., ns.count = value)
@@ -1802,32 +1808,11 @@ func (s *State) unpackTarget(target parser.Expr, val value.Value) error {
 // unpackItems assigns already iterated items to the targets of a list.
 func (s *State) unpackItems(list *parser.List, items []value.Value) error {
 	for i, item := range list.Items {
-		val := value.Undefined()
-		if i < len(items) {
-			val = items[i]
-		}
-		if err := s.unpackTarget(item, val); err != nil {
+		if err := s.unpackTarget(item, items[i]); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (s *State) unpackLoopTarget(target parser.Expr, val value.Value) error {
-	if list, ok := target.(*parser.List); ok {
-		items, err := s.iterItems(val)
-		if err != nil {
-			return err
-		}
-		if items == nil {
-			return NewError(ErrInvalidOperation, "cannot unpack non-iterable")
-		}
-		if len(items) != len(list.Items) {
-			return NewError(ErrInvalidOperation, "wrong number of values to unpack")
-		}
-		return s.unpackItems(list, items)
-	}
-	return s.unpackTarget(target, val)
 }
 
 func (s *State) evalIfCond(cond *parser.IfCond) error {
