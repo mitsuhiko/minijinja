@@ -1315,6 +1315,23 @@ fn test_float_eq() {
     let xa = Value::from(i64::MAX as i128);
     let xb = Value::from(i64::MAX as f64);
     assert_ne!(xa, xb);
+
+    // The maximum of each integer type rounds up to the next power of two
+    // as a float, which is one past the maximum.
+    let cases = [
+        (Value::from(i64::MAX), 2f64.powi(63)),
+        (Value::from(u64::MAX), 2f64.powi(64)),
+        (Value::from(i128::MAX), 2f64.powi(127)),
+        (Value::from(u128::MAX), 2f64.powi(128)),
+    ];
+    for (int, float) in cases {
+        let float = Value::from(float);
+        assert_ne!(int, float);
+        assert!(int < float);
+        assert!(float > int);
+        assert_eq!(BTreeSet::from([int, float]).len(), 2);
+    }
+    assert_eq!(Value::from(1u64 << 63), Value::from(2f64.powi(63)));
 }
 
 #[test]
