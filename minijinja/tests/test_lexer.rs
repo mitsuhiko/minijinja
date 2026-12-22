@@ -157,3 +157,26 @@ fn test_overflowing_column() {
     ]
     "###);
 }
+
+#[test]
+fn test_line_statement_and_comment_crlf() {
+    let syntax = SyntaxConfig::builder()
+        .line_statement_prefix("#")
+        .line_comment_prefix("##")
+        .build()
+        .unwrap();
+
+    for (input, expected) in [
+        ("# if true\r\nfoo\r\n# endif\r\n", vec!["foo\r\n"]),
+        ("a\r\n## comment\r\nb\r\n", vec!["a\r\n", "b"]),
+    ] {
+        let data: Vec<_> = tokenize(input, false, syntax.clone())
+            .map(Result::unwrap)
+            .filter_map(|(token, _)| match token {
+                Token::TemplateData(s) => Some(s),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(data, expected);
+    }
+}
