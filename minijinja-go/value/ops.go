@@ -32,6 +32,8 @@ func (v Value) Neg() (Value, error) {
 		return bigIntResult(result), nil
 	case float64:
 		return FromFloat(-d), nil
+	case bool:
+		return FromInt(-boolToInt(d)), nil
 	default:
 		return Undefined(), fmt.Errorf("cannot negate %s", v.Kind())
 	}

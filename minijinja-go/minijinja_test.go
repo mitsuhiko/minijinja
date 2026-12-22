@@ -1397,7 +1397,6 @@ func TestFiltersRejectUnsupportedValuesLikeRust(t *testing.T) {
 		{`{{ none|reverse }}`, "cannot reverse values of type none"},
 		{`{{ 42|reverse }}`, "cannot reverse values of type number"},
 		{`{{ true|reverse }}`, "cannot reverse values of type bool"},
-		{`{{ true|abs }}`, "cannot get absolute value"},
 		{`{{ none|abs }}`, "cannot get absolute value"},
 		{`{{ undefined|abs }}`, "cannot get absolute value"},
 		{`{{ "1"|abs }}`, "cannot get absolute value"},
@@ -1535,7 +1534,8 @@ func TestUndefinedIsASequence(t *testing.T) {
 
 func TestBooleansAreNumbers(t *testing.T) {
 	tmpl, err := NewEnvironment().TemplateFromString(
-		`{{ true is number }}|{{ [true, 1]|select("number")|list }}|{{ [true, true]|sum }}`,
+		`{{ true is number }}|{{ [true, 1]|select("number")|list }}|{{ [true, true]|sum }}|` +
+			`{{ -true }}|{{ true|abs }}|{{ false|round }}|{{ true|round(-1) }}`,
 	)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
@@ -1544,7 +1544,7 @@ func TestBooleansAreNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("render error: %v", err)
 	}
-	if result != "True|[True, 1]|2" {
+	if result != "True|[True, 1]|2|-1|1|0|0" {
 		t.Fatalf("unexpected result: %q", result)
 	}
 }

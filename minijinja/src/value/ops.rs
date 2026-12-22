@@ -786,6 +786,9 @@ pub fn pow(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
 
 /// Implements an unary `neg` operation on value.
 pub fn neg(val: &Value) -> Result<Value, Error> {
+    if let ValueRepr::Bool(x) = val.0 {
+        return Ok(Value::from(-(x as i64)));
+    }
     if val.kind() == ValueKind::Number {
         match val.0 {
             ValueRepr::F64(x) => Ok((-x).into()),
