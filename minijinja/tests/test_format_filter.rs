@@ -306,7 +306,26 @@ fn test_format_general() {
     assert_eq!(format_val(&env, -0.0000123456, "09.2g"), "-01.2e-05");
 
     assert_eq!(format_val(&env, 0.0_f64, "g"), "0");
+    assert_eq!(format_val(&env, 0.0_f64, "#g"), "0.00000");
+    assert_eq!(format_val(&env, 0.0_f64, "#G"), "0.00000");
     assert_eq!(format_val(&env, -0.0_f64, "g"), "-0");
+    assert_eq!(format_val(&env, -0.0_f64, "#g"), "-0.00000");
+    assert_eq!(format_val(&env, 0.0_f64, "#.0g"), "0.");
+    assert_eq!(format_val(&env, 0.0_f64, "#.2g"), "0.0");
+    assert_eq!(format_val(&env, 0, "#g"), "0.00000");
+    assert_eq!(format_val(&env, 0, "#.0g"), "0.");
+    assert_eq!(format_val(&env, 42, "#g"), "42.0000");
+    assert_eq!(format_val(&env, 42, "#.2g"), "42.");
+    assert_eq!(format_val(&env, 123, "#g"), "123.000");
+    assert_eq!(format_val(&env, 123.0, "#.0g"), "1.e+02");
+    assert_eq!(format_val(&env, 123.0, "#.0G"), "1.E+02");
+    assert_eq!(format_val(&env, 123, "#.0g"), "1.e+02");
+    assert_eq!(format_val(&env, 5.0, "#.1g"), "5.");
+    assert_eq!(format_val(&env, 12.0, "#.2g"), "12.");
+    assert_eq!(format_val(&env, 100.0, "#.3g"), "100.");
+    assert_eq!(format_val(&env, 100000.0, "#.6g"), "100000.");
+    assert_eq!(format_val(&env, 1e6, "#.1g"), "1.e+06");
+    assert_eq!(format_val(&env, 0.4, "#.0g"), "0.4");
     assert_eq!(format_val(&env, f64::NAN, "g"), "nan");
     assert_eq!(format_val(&env, f64::NAN, "G"), "NAN");
     assert_eq!(format_val(&env, f64::INFINITY, "g"), "inf");

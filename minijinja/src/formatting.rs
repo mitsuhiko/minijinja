@@ -341,6 +341,16 @@ impl FormatSpec {
         rv
     }
 
+    // Rust ignores precision when formatting integers with Display, so add the
+    // fractional zeros explicitly.
+    fn format_fixed_int(val: u128, precision: usize) -> String {
+        if precision != 0 {
+            format!("{val}.{:0precision$}", 0)
+        } else {
+            format!("{val}")
+        }
+    }
+
     // If precision is zero, the decimal point is omitted unless `#` option is used
     fn fix_decimal_point(&self, mut num: String) -> String {
         if let Some(0) = self.precision {
@@ -362,10 +372,11 @@ impl FormatSpec {
         }
     }
 
-    fn number_in_general_format<T: Display + LowerExp + Copy>(
+    fn number_in_general_format<T: LowerExp + Copy>(
         &self,
         val: T,
         is_uppercase: bool,
+        format_fixed: fn(T, usize) -> String,
     ) -> String {
         let precision = self
             .precision
@@ -375,10 +386,18 @@ impl FormatSpec {
         let (manti, exp) = Self::mantissa_and_exp(val, precision - 1);
         if exp >= -4 && exp < precision as i32 {
             let decimal_places = (precision as i32 - 1 - exp) as usize;
-            let num = Self::format_fixed(val, decimal_places);
-            self.group_decimal_num(self.remove_insignificants(&num).to_owned())
+            let num = format_fixed(val, decimal_places);
+            let mut num = self.remove_insignificants(&num).to_owned();
+            if self.alternate_form && !num.contains('.') {
+                num.push('.');
+            }
+            self.group_decimal_num(num)
         } else {
-            let manti = self.group_decimal_num(self.remove_insignificants(&manti).to_owned());
+            let mut manti = self.remove_insignificants(&manti).to_owned();
+            if self.alternate_form && !manti.contains('.') {
+                manti.push('.');
+            }
+            let manti = self.group_decimal_num(manti);
             format!("{manti}{}{exp:+03}", if is_uppercase { 'E' } else { 'e' })
         }
     }
@@ -537,15 +556,11 @@ impl FormatSpec {
             }
             Type::LowerF | Type::UpperF => {
                 let prec = self.precision.unwrap_or(6);
-                let num = if prec != 0 {
-                    format!("{}.{:0prec$}", val, 0)
-                } else {
-                    format!("{}", val)
-                };
+                let num = Self::format_fixed_int(val, prec);
                 self.group_decimal_num(self.fix_decimal_point(num))
             }
             Type::LowerG | Type::UpperG => {
-                self.number_in_general_format(val, self.ty == Type::UpperG)
+                self.number_in_general_format(val, self.ty == Type::UpperG, Self::format_fixed_int)
             }
         };
 
@@ -602,7 +617,8 @@ impl FormatSpec {
                 }
                 FpCategory::Zero => Ok(self.format_number("0", sign)),
                 FpCategory::Subnormal | FpCategory::Normal => {
-                    let mut num = self.number_in_general_format(val.abs(), false);
+                    let mut num =
+                        self.number_in_general_format(val.abs(), false, Self::format_fixed);
                     if !num.contains(['.', 'e', 'E']) {
                         num.push_str(".0");
                     }
@@ -667,18 +683,16 @@ impl FormatSpec {
             Type::LowerG => match val.classify() {
                 FpCategory::Nan => Ok(self.format_number("nan", "")),
                 FpCategory::Infinite => Ok(self.format_number("inf", sign)),
-                FpCategory::Zero => Ok(self.format_number("0", sign)),
-                FpCategory::Subnormal | FpCategory::Normal => {
-                    let num = self.number_in_general_format(val.abs(), false);
+                FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => {
+                    let num = self.number_in_general_format(val.abs(), false, Self::format_fixed);
                     Ok(self.format_number(&num, sign))
                 }
             },
             Type::UpperG => match val.classify() {
                 FpCategory::Nan => Ok(self.format_number("NAN", "")),
                 FpCategory::Infinite => Ok(self.format_number("INF", sign)),
-                FpCategory::Zero => Ok(self.format_number("0", sign)),
-                FpCategory::Subnormal | FpCategory::Normal => {
-                    let num = self.number_in_general_format(val.abs(), true);
+                FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => {
+                    let num = self.number_in_general_format(val.abs(), true, Self::format_fixed);
                     Ok(self.format_number(&num, sign))
                 }
             },

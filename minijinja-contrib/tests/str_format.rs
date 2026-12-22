@@ -366,5 +366,20 @@ fn test_format_integral_grouping() {
         eval_expr("'{:09_g}'.format(1234.56)").as_str(),
         Some("01_234.56")
     );
+    assert_eq!(eval_expr("'{:#g}'.format(0.0)").as_str(), Some("0.00000"));
+    assert_eq!(eval_expr("'{:#.0g}'.format(0.0)").as_str(), Some("0."));
+    assert_eq!(eval_expr("'{:#.2g}'.format(12.0)").as_str(), Some("12."));
+    assert_eq!(
+        eval_expr("'{:#.0g}'.format(123.0)").as_str(),
+        Some("1.e+02")
+    );
+    assert_eq!(
+        eval_expr("'{:#,.4g}'.format(1000.0)").as_str(),
+        Some("1,000.")
+    );
+    assert_eq!(
+        eval_expr("'{:#07,.2g}'.format(12.0)").as_str(),
+        Some("00,012.")
+    );
     assert!(eval_err_expr("'{:,x}'.format(1)").contains("',' cannot be specified with hex format"));
 }
