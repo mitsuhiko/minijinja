@@ -186,6 +186,33 @@ fn test_wordwrap_leading_whitespace() {
 }
 
 #[test]
+#[cfg(feature = "wordwrap")]
+fn test_wordwrap_fills_lines() {
+    use minijinja::context;
+    use minijinja_contrib::filters::wordwrap;
+
+    let mut env = Environment::new();
+    env.add_filter("wordwrap", wordwrap);
+
+    // input, width and the output of Jinja2 3.1.6, which puts as many words
+    // on a line as fit instead of balancing the line lengths
+    for (text, width, expected) in [
+        ("a b c d e f g", 5, "a b c\nd e f\ng"),
+        ("aaa bb cc ddddd", 6, "aaa bb\ncc\nddddd"),
+        (
+            "This is a test of custom wrap strings.",
+            10,
+            "This is a\ntest of\ncustom\nwrap\nstrings.",
+        ),
+    ] {
+        let rendered = env
+            .render_str("{{ text|wordwrap(width=width) }}", context! { text, width })
+            .unwrap();
+        assert_eq!(rendered, expected, "{text:?} wrapped at {width}");
+    }
+}
+
+#[test]
 fn test_truncate() {
     use minijinja::render;
     use minijinja_contrib::filters::truncate;
@@ -472,7 +499,7 @@ fn test_wordwrap() {
             }
         )
         .unwrap(),
-        "This is <br> a test <br> of custom <br> wrap <br> strings."
+        "This is a <br> test of <br> custom <br> wrap <br> strings."
     );
 
     // Test preserving newlines
