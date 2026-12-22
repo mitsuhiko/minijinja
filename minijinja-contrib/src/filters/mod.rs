@@ -389,7 +389,7 @@ fn wordwrap_impl(
     break_on_hyphens: Option<bool>,
     kwargs: Kwargs,
 ) -> Result<Value, Error> {
-    use textwrap::{Options as WrapOptions, WordSplitter};
+    use textwrap::{Options as WrapOptions, WordSplitter, WrapAlgorithm};
     let s = value.as_str().unwrap_or_default();
 
     let width = match width {
@@ -414,7 +414,9 @@ fn wordwrap_impl(
     };
     kwargs.assert_all_used()?;
 
-    let mut options = WrapOptions::new(width);
+    // Python's textwrap, which Jinja2 uses, fills each line with as many
+    // words as fit instead of balancing the line lengths.
+    let mut options = WrapOptions::new(width).wrap_algorithm(WrapAlgorithm::FirstFit);
 
     if break_on_hyphens {
         options = options
