@@ -77,6 +77,19 @@ fn test_booleans_compare_like_numbers() {
 }
 
 #[test]
+fn test_compare_list_with_slice() {
+    let env = Environment::new();
+    assert_eq!(
+        env.render_str(
+            "{{ x[1:] < x }}|{{ x < x[1:] }}|{{ x[:2] <= [3, 1] }}|{{ [3, 1] < x[:2] }}|{{ [[4], x[1:]]|sort }}|{{ [x[1:], [2]]|max }}",
+            context!(x => vec![3, 1, 2]),
+        )
+        .unwrap(),
+        "True|False|True|False|[[1, 2], [4]]|[2]"
+    );
+}
+
+#[test]
 fn test_division_by_zero_errors() {
     let env = Environment::new();
     for source in ["{{ 1 / 0 }}", "{{ -1 / 0 }}", "{{ 0 / 0 }}"] {
