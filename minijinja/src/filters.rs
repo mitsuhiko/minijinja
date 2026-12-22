@@ -1053,6 +1053,7 @@ mod builtins {
                     .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "overflow on abs"))
             }
             ValueRepr::F64(x) => Ok(Value::from(x.abs())),
+            ValueRepr::Bool(x) => Ok(Value::from(x as i64)),
             _ => Err(Error::new(
                 ErrorKind::InvalidOperation,
                 "cannot get absolute value",
@@ -1481,6 +1482,11 @@ mod builtins {
                 "method must be common, ceil or floor",
             ));
         }
+
+        let value = match value.0 {
+            ValueRepr::Bool(x) => Value::from(x as i64),
+            _ => value,
+        };
 
         match value.0 {
             ValueRepr::I64(_) | ValueRepr::I128(_) | ValueRepr::U64(_) | ValueRepr::U128(_) => {

@@ -55,11 +55,11 @@ fn test_booleans_are_numbers() {
     let env = Environment::new();
     assert_eq!(
         env.render_str(
-            "{{ true is number }}|{{ [true, 1]|select('number')|list }}|{{ [true, true]|sum }}",
+            "{{ true is number }}|{{ [true, 1]|select('number')|list }}|{{ [true, true]|sum }}|{{ -true }}|{{ true|abs }}|{{ false|round }}|{{ true|round(-1) }}",
             (),
         )
         .unwrap(),
-        "True|[True, 1]|2"
+        "True|[True, 1]|2|-1|1|0|0"
     );
 }
 

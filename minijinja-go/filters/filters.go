@@ -3142,6 +3142,14 @@ func FilterZip(state State, val value.Value, args []value.Value, _ map[string]va
 	return value.FromSlice(result), nil
 }
 
+// boolToInt returns the integer a bool counts as in arithmetic.
+func boolToInt(b bool) value.Value {
+	if b {
+		return value.FromInt(1)
+	}
+	return value.FromInt(0)
+}
+
 // FilterAbs returns the absolute value of a number.
 //
 // Example:
@@ -3167,6 +3175,8 @@ func FilterAbs(_ State, val value.Value, _ []value.Value, _ map[string]value.Val
 		return val, nil
 	case float64:
 		return value.FromFloat(math.Abs(d)), nil
+	case bool:
+		return boolToInt(d), nil
 	}
 	if val.Kind() == value.KindNumber {
 		// Big integers.  Like in Rust, they stay within the i128 range, so the
@@ -3588,6 +3598,9 @@ func FilterRound(_ State, val value.Value, args []value.Value, kwargs map[string
 		return value.Undefined(), mjerrors.NewError(mjerrors.ErrInvalidOperation, "method must be common, ceil or floor")
 	}
 
+	if b, ok := val.Raw().(bool); ok {
+		val = boolToInt(b)
+	}
 	if val.IsActualInt() {
 		if precision >= 0 {
 			return val, nil
