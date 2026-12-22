@@ -902,7 +902,13 @@ impl Ord for Value {
             }
             _ => {}
         }
-        let kind_ordering = self.kind().cmp(&other.kind());
+        // Slices are lazy iterables but compare like the lists they come from,
+        // which is also how they behave for equality.
+        let kind = |value: &Value| match value.kind() {
+            ValueKind::Iterable => ValueKind::Seq,
+            kind => kind,
+        };
+        let kind_ordering = kind(self).cmp(&kind(other));
         if matches!(kind_ordering, Ordering::Less | Ordering::Greater) {
             return kind_ordering;
         }
