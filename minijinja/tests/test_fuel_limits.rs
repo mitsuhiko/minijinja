@@ -96,6 +96,19 @@ fn root_cause(err: &minijinja::Error) -> ErrorKind {
     }
 }
 
+/// Prefixes a template with a list in `ns.l` which holds the same list twice
+/// on each of its 16 levels.  It's cheap to build, but serializing it writes
+/// a 1000 byte string 65536 times.
+macro_rules! shared_list {
+    ($template:literal) => {
+        concat!(
+            "{% set ns = namespace(l=['x' * 1000]) %}",
+            "{% for i in range(16) %}{% set ns.l = [ns.l, ns.l] %}{% endfor %}",
+            $template
+        )
+    };
+}
+
 const BOMBS: &[&str] = &[
     // output
     "{% for i in range(100000) %}{{ big }}{% endfor %}",
@@ -159,6 +172,16 @@ const BOMBS: &[&str] = &[
     "{% for i in range(100000) %}{{ (big ~ ' ')|split|length }}{% endfor %}",
     "{% for i in range(100000) %}{{ big_list|tojson|length }}{% endfor %}",
     "{% for i in range(100000) %}{{ big_list|string|length }}{% endfor %}",
+    // serializing lists which share their children
+    shared_list!("{{ ns.l }}"),
+    shared_list!("{% autoescape 'html' %}{{ ns.l }}{% endautoescape %}"),
+    shared_list!("{% autoescape 'json' %}{{ ns.l }}{% endautoescape %}"),
+    shared_list!("{{ ns.l|string|length }}"),
+    shared_list!("{{ ns.l|escape|length }}"),
+    shared_list!("{{ ns.l|tojson|length }}"),
+    shared_list!("{{ ns.l|pprint|length }}"),
+    shared_list!("{{ (ns.l ~ '')|length }}"),
+    shared_list!("{% autoescape 'html' %}{{ (ns.l ~ ''|safe)|length }}{% endautoescape %}"),
 ];
 
 #[test]

@@ -28,12 +28,21 @@ pub(crate) enum JsonStyle {
 /// If `html_safe` is set, the characters `<`, `>`, `&` and `'` are escaped
 /// in strings so that the output can be embedded in HTML (including script
 /// tags and single quoted attributes).
-pub(crate) fn to_json(value: &Value, style: JsonStyle, html_safe: bool) -> Result<String, Error> {
+///
+/// Serialization fails with [`ErrorKind::OutOfFuel`] soon after the output
+/// grows past `limit` bytes.  Pass `usize::MAX` for no limit.
+pub(crate) fn to_json(
+    value: &Value,
+    style: JsonStyle,
+    html_safe: bool,
+    limit: usize,
+) -> Result<String, Error> {
     let mut writer = JsonWriter {
         out: String::new(),
         style,
         html_safe,
         depth: 0,
+        limit,
     };
     ok!(writer.write_value(value));
     Ok(writer.out)
@@ -44,10 +53,16 @@ struct JsonWriter {
     style: JsonStyle,
     html_safe: bool,
     depth: usize,
+    #[cfg_attr(not(feature = "fuel"), allow(dead_code))]
+    limit: usize,
 }
 
 impl JsonWriter {
     fn write_value(&mut self, value: &Value) -> Result<(), Error> {
+        #[cfg(feature = "fuel")]
+        if self.out.len() > self.limit {
+            return Err(Error::from(ErrorKind::OutOfFuel));
+        }
         match value.0 {
             ValueRepr::None | ValueRepr::Undefined(..) => self.out.push_str("null"),
             ValueRepr::Invalid(ref err) => return Err(err.internal_clone()),
@@ -516,7 +531,7 @@ mod tests {
     }
 
     fn float(value: f64) -> String {
-        to_json(&Value::from(value), JsonStyle::Compact, false).unwrap()
+        to_json(&Value::from(value), JsonStyle::Compact, false, usize::MAX).unwrap()
     }
 
     #[test]
@@ -586,7 +601,7 @@ mod tests {
 
     #[test]
     fn test_ints() {
-        let json = |value: Value| to_json(&value, JsonStyle::Compact, false).unwrap();
+        let json = |value: Value| to_json(&value, JsonStyle::Compact, false, usize::MAX).unwrap();
         assert_eq!(json(Value::from(0u64)), "0");
         assert_eq!(json(Value::from(u64::MAX)), "18446744073709551615");
         assert_eq!(json(Value::from(i64::MIN)), "-9223372036854775808");
@@ -603,7 +618,13 @@ mod tests {
     #[test]
     fn test_strings() {
         let json = |value: &str, html_safe| {
-            to_json(&Value::from(value), JsonStyle::Compact, html_safe).unwrap()
+            to_json(
+                &Value::from(value),
+                JsonStyle::Compact,
+                html_safe,
+                usize::MAX,
+            )
+            .unwrap()
         };
         assert_eq!(
             json("a\"b\\c\n\t\u{1}\u{7f}\u{fc}/<>&'", false),

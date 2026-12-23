@@ -823,7 +823,7 @@ pub fn string_concat(left: Value, right: &Value) -> Value {
 }
 
 /// Wraps the result of a concatenation, keeping it safe if both sides are.
-fn concat_result(rv: String, left: &Value, right: &Value) -> Value {
+pub(crate) fn concat_result(rv: String, left: &Value, right: &Value) -> Value {
     if left.is_safe() && right.is_safe() {
         Value::from_safe_string(rv)
     } else {
@@ -848,17 +848,21 @@ pub(crate) fn markup_concat(
     state: &mut State,
     left: &Value,
     right: &Value,
+    limit: Option<usize>,
 ) -> Result<Value, Error> {
     let mut rv = String::new();
-    let mut out = Output::new(&mut rv);
-    for value in [left, right] {
-        match value.0 {
-            ValueRepr::String(ref s, StringType::Safe) => {
-                ok!(out.write_str(s).map_err(Error::from))
+    let result = Output::new(&mut rv).with_limit(limit, |out| {
+        for value in [left, right] {
+            match value.0 {
+                ValueRepr::String(ref s, StringType::Safe) => {
+                    ok!(out.write_str(s).map_err(Error::from))
+                }
+                _ => ok!(state.env().format(value, state, out)),
             }
-            _ => ok!(state.env().format(value, state, &mut out)),
         }
-    }
+        Ok(())
+    });
+    ok!(state.exhaust_on_out_of_fuel(result));
     Ok(Value::from_safe_string(rv))
 }
 

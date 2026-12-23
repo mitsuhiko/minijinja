@@ -37,6 +37,11 @@ pub struct Output<'a> {
     // bytes written that were not yet charged against the fuel.
     #[cfg(feature = "fuel")]
     uncharged_bytes: usize,
+    // writes fail once `uncharged_bytes` would exceed this.
+    #[cfg(feature = "fuel")]
+    max_uncharged_bytes: usize,
+    #[cfg(feature = "fuel")]
+    exceeded_max: bool,
     #[cfg(feature = "debug")]
     span_recorder: Option<NonNull<OutputSpanRecorder>>,
 }
@@ -50,6 +55,10 @@ impl<'a> Output<'a> {
             capture_stack: Vec::new(),
             #[cfg(feature = "fuel")]
             uncharged_bytes: 0,
+            #[cfg(feature = "fuel")]
+            max_uncharged_bytes: usize::MAX,
+            #[cfg(feature = "fuel")]
+            exceeded_max: false,
             #[cfg(feature = "debug")]
             span_recorder: None,
         }
@@ -68,6 +77,10 @@ impl<'a> Output<'a> {
             span_recorder: NonNull::new(ptr),
             #[cfg(feature = "fuel")]
             uncharged_bytes: 0,
+            #[cfg(feature = "fuel")]
+            max_uncharged_bytes: usize::MAX,
+            #[cfg(feature = "fuel")]
+            exceeded_max: false,
         }
     }
 
@@ -82,6 +95,10 @@ impl<'a> Output<'a> {
             capture_stack: vec![None],
             #[cfg(feature = "fuel")]
             uncharged_bytes: 0,
+            #[cfg(feature = "fuel")]
+            max_uncharged_bytes: usize::MAX,
+            #[cfg(feature = "fuel")]
+            exceeded_max: false,
             #[cfg(feature = "debug")]
             span_recorder: None,
         }
@@ -149,6 +166,60 @@ impl<'a> Output<'a> {
         std::mem::take(&mut self.uncharged_bytes)
     }
 
+    /// Runs `f` and fails with out of fuel if it writes more than `limit`
+    /// bytes.
+    ///
+    /// Writes past the limit fail, so that formatting a value stops early
+    /// instead of producing output that cannot be paid for.
+    #[cfg_attr(not(feature = "fuel"), allow(unused_variables))]
+    #[inline]
+    pub(crate) fn with_limit<R>(
+        &mut self,
+        limit: Option<usize>,
+        f: impl FnOnce(&mut Self) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        #[cfg(feature = "fuel")]
+        if let Some(limit) = limit {
+            let previous = self.max_uncharged_bytes;
+            self.max_uncharged_bytes = previous.min(self.uncharged_bytes.saturating_add(limit));
+            let rv = f(self);
+            self.max_uncharged_bytes = previous;
+            return if std::mem::take(&mut self.exceeded_max) {
+                Err(Error::from(ErrorKind::OutOfFuel))
+            } else {
+                rv
+            };
+        }
+        f(self)
+    }
+
+    /// Returns how many more bytes can be written.
+    #[cfg(feature = "json")]
+    pub(crate) fn remaining_limit(&self) -> usize {
+        #[cfg(feature = "fuel")]
+        {
+            self.max_uncharged_bytes
+                .saturating_sub(self.uncharged_bytes)
+        }
+        #[cfg(not(feature = "fuel"))]
+        {
+            usize::MAX
+        }
+    }
+
+    /// Counts written bytes, failing if they exceed the limit.
+    #[cfg(feature = "fuel")]
+    #[inline(always)]
+    fn count(&mut self, bytes: usize) -> fmt::Result {
+        let total = self.uncharged_bytes.saturating_add(bytes);
+        if total > self.max_uncharged_bytes {
+            self.exceeded_max = true;
+            return Err(fmt::Error);
+        }
+        self.uncharged_bytes = total;
+        Ok(())
+    }
+
     /// If output spans are recorded and the output is not captured, this
     /// returns the current position in the final output.
     #[cfg(feature = "debug")]
@@ -199,7 +270,7 @@ impl fmt::Write for Output<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         #[cfg(feature = "fuel")]
         {
-            self.uncharged_bytes = self.uncharged_bytes.saturating_add(s.len());
+            ok!(self.count(s.len()));
         }
         fmt::Write::write_str(self.target(), s)
     }
@@ -208,7 +279,7 @@ impl fmt::Write for Output<'_> {
     fn write_char(&mut self, c: char) -> fmt::Result {
         #[cfg(feature = "fuel")]
         {
-            self.uncharged_bytes = self.uncharged_bytes.saturating_add(c.len_utf8());
+            ok!(self.count(c.len_utf8()));
         }
         fmt::Write::write_char(self.target(), c)
     }
