@@ -172,7 +172,17 @@ fn write_with_html_escaping(out: &mut Output, value: &Value) -> fmt::Result {
     ) {
         write!(out, "{value}")
     } else {
-        write!(out, "{}", HtmlEscape(&value.to_string()))
+        // escape while formatting so that the output is not built up first.
+        fmt::write(&mut HtmlEscapeWriter(out), format_args!("{value}"))
+    }
+}
+
+/// HTML escapes everything that is written into it.
+struct HtmlEscapeWriter<'a, 'b>(&'a mut Output<'b>);
+
+impl fmt::Write for HtmlEscapeWriter<'_, '_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        write!(self.0, "{}", HtmlEscape(s))
     }
 }
 
@@ -186,11 +196,19 @@ fn invalid_autoescape(name: &str) -> Result<(), Error> {
 
 #[cfg(feature = "json")]
 fn json_escape_write(out: &mut Output, value: &Value) -> Result<(), Error> {
-    let value = ok!(
-        crate::json::to_json(value, crate::json::JsonStyle::Compact, false).map_err(|err| {
-            Error::new(ErrorKind::BadSerialization, "unable to format to JSON").with_source(err)
-        })
-    );
+    let value = ok!(crate::json::to_json(
+        value,
+        crate::json::JsonStyle::Compact,
+        false,
+        out.remaining_limit()
+    )
+    .map_err(|err| {
+        #[cfg(feature = "fuel")]
+        if err.kind() == ErrorKind::OutOfFuel {
+            return err;
+        }
+        Error::new(ErrorKind::BadSerialization, "unable to format to JSON").with_source(err)
+    }));
     out.write_str(&value).map_err(Error::from)
 }
 

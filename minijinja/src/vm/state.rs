@@ -762,6 +762,55 @@ impl State<'_, '_> {
         Ok(())
     }
 
+    /// Returns how many bytes of output the remaining fuel can pay for, if
+    /// fuel is tracked.
+    ///
+    /// `serialized` selects the cost of serialized output over plain bytes.
+    #[inline(always)]
+    pub(crate) fn affordable_bytes(&self, _serialized: bool) -> Option<usize> {
+        #[cfg(feature = "fuel")]
+        {
+            use crate::vm::fuel::{BYTE_COST, SERIALIZED_BYTE_COST};
+            if let Some(ref tracker) = self.fuel_tracker {
+                let cost = if _serialized {
+                    SERIALIZED_BYTE_COST
+                } else {
+                    BYTE_COST
+                };
+                return Some(
+                    usize::try_from(tracker.remaining_units() / cost).unwrap_or(usize::MAX),
+                );
+            }
+        }
+        None
+    }
+
+    /// Exhausts the fuel if `rv` failed because output exceeded it, so that
+    /// every later charge fails too.
+    #[inline]
+    pub(crate) fn exhaust_on_out_of_fuel<T>(&self, rv: Result<T, Error>) -> Result<T, Error> {
+        #[cfg(feature = "fuel")]
+        {
+            if let (Some(tracker), Err(err)) = (&self.fuel_tracker, &rv) {
+                if err.kind() == ErrorKind::OutOfFuel {
+                    // this always fails, the error is already in `rv`
+                    let _ = tracker.ensure(u64::MAX);
+                }
+            }
+        }
+        rv
+    }
+
+    /// Serializes into a string, stopping once the fuel cannot pay for it.
+    pub(crate) fn serialize_to_string(&self, args: fmt::Arguments<'_>) -> Result<String, Error> {
+        let mut rv = String::new();
+        let result = Output::new(&mut rv).with_limit(self.affordable_bytes(true), |out| {
+            out.write_fmt(args).map_err(Error::from)
+        });
+        ok!(self.exhaust_on_out_of_fuel(result));
+        Ok(rv)
+    }
+
     /// Charges fuel for one format specifier of the `format` filter.
     #[inline(always)]
     pub(crate) fn charge_format_spec(&self) -> Result<(), Error> {

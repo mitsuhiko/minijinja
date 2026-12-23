@@ -161,18 +161,25 @@ pub fn escape(state: &mut State, v: &Value) -> Result<Value, Error> {
         None => String::new(),
     };
     let mut out = Output::new(&mut rv);
-    if matches!(auto_escape, AutoEscape::Custom(_)) {
+    // containers are serialized here, stop once that cannot be paid for.
+    let limit = match v.as_object() {
+        Some(_) => state.affordable_bytes(false),
+        None => None,
+    };
+    let result = out.with_limit(limit, |out| {
+        if !matches!(auto_escape, AutoEscape::Custom(_)) {
+            return write_escaped(out, &auto_escape, v);
+        }
         // The formatter reads the escape mode from state, so temporarily
         // override it to ensure |e honors the computed escape mode even when
         // auto-escape is disabled in the current scope. The default formatter
         // also errors on custom auto-escape formats, so we must route through
         // the environment formatter here.
-        ok!(state.with_auto_escape(auto_escape, |state| {
-            state.env().format(v, state, &mut out)
-        }));
-    } else {
-        ok!(write_escaped(&mut out, &auto_escape, v));
-    }
+        state.with_auto_escape(auto_escape.clone(), |state| {
+            state.env().format(v, state, out)
+        })
+    });
+    ok!(state.exhaust_on_out_of_fuel(result));
     Ok(Value::from_safe_string(rv))
 }
 
@@ -1782,10 +1789,13 @@ mod builtins {
         Ok(if value.kind() == ValueKind::String {
             value.clone()
         } else {
-            let rv = value.to_string();
-            if value.as_object().is_some() {
+            let rv = if value.as_object().is_some() {
+                let rv = ok!(state.serialize_to_string(format_args!("{value}")));
                 ok!(state.charge_serialized(rv.len()));
-            }
+                rv
+            } else {
+                value.to_string()
+            };
             rv.into()
         })
     }
@@ -1989,7 +1999,17 @@ mod builtins {
             None => crate::json::JsonStyle::Spaced,
         };
         // When this filter is used the return value is safe for both HTML and JSON
-        let rv = ok!(crate::json::to_json(value, style, true).map_err(|err| {
+        let limit = state.and_then(|state| state.affordable_bytes(true));
+        let rv = crate::json::to_json(value, style, true, limit.unwrap_or(usize::MAX));
+        let rv = match state {
+            Some(state) => state.exhaust_on_out_of_fuel(rv),
+            None => rv,
+        };
+        let rv = ok!(rv.map_err(|err| {
+            #[cfg(feature = "fuel")]
+            if err.kind() == ErrorKind::OutOfFuel {
+                return err;
+            }
             Error::new(ErrorKind::InvalidOperation, "cannot serialize to JSON").with_source(err)
         }));
         if let Some(state) = state {
@@ -2779,7 +2799,7 @@ mod builtins {
     }
 
     pub(crate) fn pprint_fueled(state: &State, value: &Value) -> Result<String, Error> {
-        let rv = pprint(value);
+        let rv = ok!(state.serialize_to_string(format_args!("{value:#?}")));
         ok!(state.charge_serialized(rv.len()));
         Ok(rv)
     }

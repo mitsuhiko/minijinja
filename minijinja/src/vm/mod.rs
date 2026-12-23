@@ -490,16 +490,30 @@ impl<'env> Executor<'env> {
                     };
                     #[cfg(feature = "debug")]
                     let span_start = out.span_start();
-                    if state.env().is_default_formatter() {
-                        if strict_undefined
-                            && matches!(value.0, ValueRepr::Undefined(UndefinedType::Default, _))
-                        {
-                            bail!(Error::undefined(&value));
+                    // stop serializing once it cannot be paid for.
+                    #[cfg(feature = "fuel")]
+                    let limit = match serialized_start {
+                        Some(_) => state.affordable_bytes(true),
+                        None => None,
+                    };
+                    #[cfg(not(feature = "fuel"))]
+                    let limit = None;
+                    let rv = out.with_limit(limit, |out| {
+                        if state.env().is_default_formatter() {
+                            if strict_undefined
+                                && matches!(
+                                    value.0,
+                                    ValueRepr::Undefined(UndefinedType::Default, _)
+                                )
+                            {
+                                return Err(Error::undefined(&value));
+                            }
+                            write_escaped(out, &state.auto_escape, &value)
+                        } else {
+                            state.env().format(&value, state, out)
                         }
-                        ctx_ok!(write_escaped(out, &state.auto_escape, &value));
-                    } else {
-                        ctx_ok!(state.env().format(&value, state, out));
-                    }
+                    });
+                    ctx_ok!(state.exhaust_on_out_of_fuel(rv));
                     #[cfg(feature = "fuel")]
                     if let Some(start) = serialized_start {
                         let written = out.uncharged_bytes().saturating_sub(start);
@@ -655,7 +669,7 @@ impl<'env> Executor<'env> {
                         && b.kind() == ValueKind::String
                         && ops::needs_markup_concat(state, &a, &b)
                     {
-                        ops::markup_concat(state, &a, &b)
+                        ops::markup_concat(state, &a, &b, None)
                     } else {
                         ops::add(&a, &b)
                     };
@@ -686,8 +700,16 @@ impl<'env> Executor<'env> {
                     // like emitting, formatting containers into the string
                     // is more expensive than copying strings.
                     let formats_object = b.as_object().is_some() || a.as_object().is_some();
+                    let limit = if formats_object {
+                        state.affordable_bytes(true)
+                    } else {
+                        None
+                    };
                     let rv = charge_value!(if ops::needs_markup_concat(state, &b, &a) {
-                        ctx_ok!(ops::markup_concat(state, &b, &a))
+                        ctx_ok!(ops::markup_concat(state, &b, &a, limit))
+                    } else if limit.is_some() {
+                        let rv = state.serialize_to_string(format_args!("{b}{a}"));
+                        ops::concat_result(ctx_ok!(rv), &b, &a)
                     } else {
                         ops::string_concat(b, &a)
                     });
