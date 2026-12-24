@@ -1081,7 +1081,8 @@ func TestNoneIsAnEmptyIterable(t *testing.T) {
 		{`{{ none|groupby("x") }}`, `[]`},
 		{`{{ none|join(",") }}`, ``},
 		{`{{ none|urlencode }}`, ``},
-		{`{{ none is iterable }}`, `True`},
+		{`{{ none is iterable }}`, `False`},
+		{`{% if none is iterable and none|length > 0 %}yes{% else %}no{% endif %}`, `no`},
 		{`{% for x in none|sort %}{{ x }}{% else %}empty{% endfor %}`, `empty`},
 	}
 

@@ -51,6 +51,19 @@ fn test_undefined_is_a_sequence() {
 }
 
 #[test]
+fn test_none_is_not_iterable() {
+    let env = Environment::new();
+    assert_eq!(
+        env.render_str(
+            "{{ none is iterable }}|{{ none is sequence }}|{% if items is iterable and items|length > 0 %}yes{% else %}no{% endif %}",
+            context!(items => ()),
+        )
+        .unwrap(),
+        "False|False|no"
+    );
+}
+
+#[test]
 fn test_booleans_are_numbers() {
     let env = Environment::new();
     assert_eq!(
