@@ -295,13 +295,17 @@ ffi_fn! {
 }
 
 ffi_fn! {
-    /// If the value is a string or bytes, returns it the pointer
-    /// to it, and the length.
+    /// If the value is a string or bytes, returns a pointer to its bytes and
+    /// writes its length to `len_out`.
     ///
-    /// Note that strings are not null terminated.  If you need that, use
-    /// `mj_value_to_str` which will also stringify non string values.
-    unsafe fn mj_value_as_bytes(_scope, value: mj_value, len_out: &mut usize) -> *const c_char {
-        if let Some(bytes) = value.as_bytes() {
+    /// Strings are not null terminated. If you need that, use `mj_value_to_str`
+    /// which will also stringify non string values.
+    ///
+    /// The returned pointer is valid only for as long as `value` remains alive at
+    /// the same address and is not modified. Returns null if `value` is null or is
+    /// neither a string nor bytes.
+    unsafe fn mj_value_as_bytes(_scope, value: *const mj_value, len_out: &mut usize) -> *const c_char {
+        if let Some(bytes) = value.as_ref().and_then(|value| value.as_bytes()) {
             *len_out = bytes.len();
             bytes.as_ptr() as *const c_char
         } else {

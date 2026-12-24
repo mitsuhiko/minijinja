@@ -379,9 +379,11 @@ MINIJINJA_API void mj_syntax_config_default(struct mj_syntax_config *syntax);
 MINIJINJA_API bool mj_value_append(struct mj_value *slf, struct mj_value value);
 
 /*
- If the value is a string or bytes, returns it the pointer
+ If the value is a string or bytes, returns a pointer to its bytes and
+ writes the length to `len_out`. The returned pointer is valid only while
+ `value` is alive, unmodified, and at the same address.
  */
-MINIJINJA_API const char *mj_value_as_bytes(struct mj_value value, uintptr_t *len_out);
+MINIJINJA_API const char *mj_value_as_bytes(const struct mj_value *value, uintptr_t *len_out);
 
 /*
  Extracts a float from the value
