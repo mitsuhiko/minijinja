@@ -33,7 +33,7 @@ int main(void)
     const char raw_bytes[] = {'a', '\0', 'b'};
     mj_value v_bytes = mj_value_new_bytes(raw_bytes, sizeof(raw_bytes));
     uintptr_t len = 0;
-    const char *bytes_ptr = mj_value_as_bytes(v_bytes, &len);
+    const char *bytes_ptr = mj_value_as_bytes(&v_bytes, &len);
     TS_ASSERT(bytes_ptr != NULL);
     TS_ASSERT(len == sizeof(raw_bytes));
     TS_ASSERT(((const unsigned char *)bytes_ptr)[0] == 'a');
@@ -41,10 +41,25 @@ int main(void)
     TS_ASSERT(((const unsigned char *)bytes_ptr)[2] == 'b');
 
     mj_value v_str = mj_value_new_string("hello");
-    const char *str_ptr = mj_value_as_bytes(v_str, &len);
+    const char *str_ptr = mj_value_as_bytes(&v_str, &len);
     TS_ASSERT(str_ptr != NULL);
     TS_ASSERT(len == 5);
     TS_ASSERT(memcmp(str_ptr, "hello", 5) == 0);
+
+    /* Short strings are stored inline in the value, so the returned pointer has
+       to point into the caller's value and remain valid across other calls. */
+    mj_value v_str_other = mj_value_new_string("world");
+    uintptr_t other_len = 0;
+    const char *other_str_ptr = mj_value_as_bytes(&v_str_other, &other_len);
+    TS_ASSERT(str_ptr != NULL);
+    TS_ASSERT(other_str_ptr != NULL);
+    TS_ASSERT(str_ptr != other_str_ptr);
+    TS_ASSERT(other_len == 5);
+    TS_ASSERT(memcmp(str_ptr, "hello", 5) == 0);
+    TS_ASSERT(memcmp(other_str_ptr, "world", 5) == 0);
+
+    uintptr_t null_len = 0;
+    TS_ASSERT(mj_value_as_bytes(NULL, &null_len) == NULL);
 
     mj_value obj = mj_value_new_object();
     TS_ASSERT(mj_value_set_key(&obj, mj_value_new_string("answer"), mj_value_new_i64(42)));
@@ -99,6 +114,7 @@ int main(void)
     mj_value_decref(&by_value);
     mj_value_decref(&by_str);
     mj_value_decref(&obj);
+    mj_value_decref(&v_str_other);
     mj_value_decref(&v_str);
     mj_value_decref(&v_bytes);
     mj_value_decref(&v_f64);
