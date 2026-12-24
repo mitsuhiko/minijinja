@@ -753,8 +753,11 @@ func TestMapping(_ filters.State, val value.Value, _ []value.Value) (bool, error
 //	{{ 42 is iterable }}
 //	  -> false
 func TestIterable(_ filters.State, val value.Value, _ []value.Value) (bool, error) {
-	if val.IsUndefined() || val.IsNone() {
+	if val.IsUndefined() {
 		return true, nil
+	}
+	if val.IsNone() {
+		return false, nil
 	}
 	// host objects are not iterated as they might never end.
 	if _, isIterable := val.Raw().(value.Iterable); !isIterable {

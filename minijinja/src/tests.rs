@@ -247,7 +247,7 @@ mod builtins {
     /// ```
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
     pub fn is_iterable(v: &Value) -> bool {
-        v.try_iter().is_ok()
+        !v.is_none() && v.try_iter().is_ok()
     }
 
     /// Checks if this value is a mapping
