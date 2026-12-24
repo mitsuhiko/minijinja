@@ -1,6 +1,8 @@
+use std::borrow::Cow;
+
 use minijinja::formatting::{format, FormatStyle};
-use minijinja::value::{from_args, StringInput, Tuple, ValueKind};
-use minijinja::{Error, ErrorKind, State, Value};
+use minijinja::value::{from_args, Kwargs, StringInput, Tuple, ValueKind};
+use minijinja::{AutoEscape, Error, ErrorKind, State, Value};
 
 /// An unknown method callback implementing python methods on primitives.
 ///
@@ -75,7 +77,7 @@ fn charge_bytes(state: &State, n: usize) -> Result<(), Error> {
 }
 
 fn string_methods(
-    state: &State,
+    state: &mut State,
     value: &Value,
     method: &str,
     args: &[Value],
@@ -83,15 +85,19 @@ fn string_methods(
     let Some(s) = value.as_str() else {
         return Err(Error::from(ErrorKind::UnknownMethod));
     };
+    let input = StringInput::new(state, value)?;
+    // Like in Python, HTML escape text that is inserted into a safe string.  In other
+    // modes the result of inserting is not safe.
+    let escape_inserted = input.is_safe() && matches!(state.auto_escape(), AutoEscape::Html);
 
     match method {
         "upper" => {
             let () = from_args(args)?;
-            Ok(Value::from(s.to_uppercase()))
+            Ok(input.preserve_safety(s.to_uppercase()))
         }
         "lower" => {
             let () = from_args(args)?;
-            Ok(Value::from(s.to_lowercase()))
+            Ok(input.preserve_safety(s.to_lowercase()))
         }
         "islower" => {
             let () = from_args(args)?;
@@ -137,31 +143,43 @@ fn string_methods(
         }
         "strip" => {
             let (chars,): (Option<&str>,) = from_args(args)?;
-            Ok(Value::from(if let Some(chars) = chars {
+            let stripped = if let Some(chars) = chars {
                 s.trim_matches(&chars.chars().collect::<Vec<_>>()[..])
             } else {
                 s.trim()
-            }))
+            };
+            Ok(input.preserve_safety(stripped.into()))
         }
         "lstrip" => {
             let (chars,): (Option<&str>,) = from_args(args)?;
-            Ok(Value::from(if let Some(chars) = chars {
+            let stripped = if let Some(chars) = chars {
                 s.trim_start_matches(&chars.chars().collect::<Vec<_>>()[..])
             } else {
                 s.trim_start()
-            }))
+            };
+            Ok(input.preserve_safety(stripped.into()))
         }
         "rstrip" => {
             let (chars,): (Option<&str>,) = from_args(args)?;
-            Ok(Value::from(if let Some(chars) = chars {
+            let stripped = if let Some(chars) = chars {
                 s.trim_end_matches(&chars.chars().collect::<Vec<_>>()[..])
             } else {
                 s.trim_end()
-            }))
+            };
+            Ok(input.preserve_safety(stripped.into()))
         }
         "replace" => {
             let (old, new, count): (&str, &str, Option<i32>) = from_args(args)?;
             let count = count.unwrap_or(-1);
+            let new = if escape_inserted {
+                Cow::Owned(
+                    StringInput::new(state, &args[1])?
+                        .format(state)?
+                        .into_owned(),
+                )
+            } else {
+                Cow::Borrowed(new)
+            };
             // replacing can create strings a lot larger than the input, so
             // pay for them before they are created.
             if new.len() > old.len() {
@@ -173,17 +191,22 @@ fn string_methods(
                 };
                 charge_bytes(state, max_matches.saturating_mul(new.len() - old.len()))?;
             }
-            Ok(Value::from(if count < 0 {
-                s.replace(old, new)
+            let replaced = if count < 0 {
+                s.replace(old, &new)
             } else {
-                s.replacen(old, new, count as usize)
-            }))
+                s.replacen(old, &new, count as usize)
+            };
+            Ok(if escape_inserted {
+                Value::from_safe_string(replaced)
+            } else {
+                Value::from(replaced)
+            })
         }
         "title" => {
             let () = from_args(args)?;
             // one shall not call into these filters.  However we consider ourselves
             // privileged.
-            Ok(Value::from(minijinja::filters::title(s.into())))
+            Ok(input.preserve_safety(minijinja::filters::title(s.into())))
         }
         "split" => {
             let (sep, maxsplits) = from_args(args)?;
@@ -213,11 +236,12 @@ fn string_methods(
                     | '\u{2029}' => {}
                     _ => continue,
                 }
-                rv.push(Value::from(&s[start..if keepends { end } else { offset }]));
+                let line = &s[start..if keepends { end } else { offset }];
+                rv.push(input.preserve_safety(line.into()));
                 start = end;
             }
             if start < s.len() {
-                rv.push(Value::from(&s[start..]));
+                rv.push(input.preserve_safety(s[start..].into()));
             }
             Ok(Value::from(rv))
         }
@@ -225,9 +249,7 @@ fn string_methods(
             let () = from_args(args)?;
             // one shall not call into these filters.  However we consider ourselves
             // privileged.
-            Ok(minijinja::filters::capitalize(StringInput::new(
-                state, value,
-            )?))
+            Ok(minijinja::filters::capitalize(input))
         }
         "count" => {
             let (what,): (&str,) = from_args(args)?;
@@ -311,6 +333,12 @@ fn string_methods(
         "join" => {
             use std::fmt::Write;
             let (values,): (&Value,) = from_args(args)?;
+            if escape_inserted {
+                // one shall not call into these filters.  However we consider ourselves
+                // privileged.
+                let kwargs = Kwargs::from_iter(None::<(&str, Value)>);
+                return minijinja::filters::join(state, values, Some(input), None, kwargs);
+            }
             let mut rv = String::new();
             for (idx, value) in values.try_iter()?.checked().enumerate() {
                 let value = value?;

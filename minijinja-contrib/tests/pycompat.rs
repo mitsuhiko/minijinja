@@ -1,5 +1,5 @@
 #![cfg(feature = "pycompat")]
-use minijinja::{Environment, Value};
+use minijinja::{context, AutoEscape, Environment, Value};
 use minijinja_contrib::pycompat::unknown_method_callback;
 use similar_asserts::assert_eq;
 
@@ -99,6 +99,62 @@ fn test_string_methods() {
     assert!(eval_expr("'foobarbaz'.endswith(('baz', 'bar'))").is_true());
     assert!(!eval_expr("'foobarbazblah'.endswith(('baz', 'bar'))").is_true());
     assert_eq!(eval_expr("'|'.join([1, 2, 3])").as_str(), Some("1|2|3"));
+}
+
+#[test]
+fn test_string_methods_preserve_safety() {
+    let mut env = Environment::new();
+    env.set_unknown_method_callback(unknown_method_callback);
+    env.set_auto_escape_callback(|_| AutoEscape::Html);
+    let render = |expr: &str| {
+        env.render_str(
+            &format!("{{% set safe %}} <b>x</b> {{% endset %}}{{{{ {expr} }}}}"),
+            context!(unsafe => " <b>x</b> ", items => ["<i>", "y"]),
+        )
+        .unwrap()
+    };
+
+    for (expr, expected) in [
+        ("safe.strip()", "<b>x</b>"),
+        ("safe.strip(' <')", "b>x</b>"),
+        ("safe.lstrip()", "<b>x</b> "),
+        ("safe.rstrip()", " <b>x</b>"),
+        ("safe.upper()", " <B>X</B> "),
+        ("safe.lower()", " <b>x</b> "),
+        ("safe.title()", " <B>x</b> "),
+        ("safe.splitlines()[0]", " <b>x</b> "),
+        ("safe.strip().join(items)", "&lt;i&gt;<b>x</b>y"),
+        (
+            "safe.strip().join([safe, unsafe])",
+            " <b>x</b> <b>x</b> &lt;b&gt;x&lt;&#x2f;b&gt; ",
+        ),
+        // inserted text is escaped unless it is safe too
+        ("safe.strip().replace('x', '<i>')", "<b>&lt;i&gt;</b>"),
+        ("safe.strip().replace('x', '<i>'|safe)", "<b><i></b>"),
+        ("safe.strip().replace('b', '<', 1)", "<&lt;>x</b>"),
+        // methods on unsafe strings stay unsafe
+        ("unsafe.strip()", "&lt;b&gt;x&lt;&#x2f;b&gt;"),
+        (
+            "unsafe.strip().replace('x', '<i>'|safe)",
+            "&lt;b&gt;&lt;i&gt;&lt;&#x2f;b&gt;",
+        ),
+        ("'<'.join(['<i>'|safe, 'y'])", "&lt;i&gt;&lt;y"),
+    ] {
+        assert_eq!(render(expr), expected, "{expr}");
+    }
+
+    // in other modes the inserted text is not escaped for HTML, so the result
+    // must not become safe.
+    for mode in [AutoEscape::None, AutoEscape::Custom("other".into())] {
+        env.set_auto_escape_callback(move |_| mode.clone());
+        for expr in [
+            "('<b>'|safe).replace('b', '<i>')",
+            "('<b>'|safe).join(['<i>', 'x'])",
+        ] {
+            let tmpl = format!("{{% if {expr} is safe %}}safe{{% else %}}unsafe{{% endif %}}");
+            assert_eq!(env.render_str(&tmpl, ()).unwrap(), "unsafe", "{expr}");
+        }
+    }
 }
 
 #[test]
