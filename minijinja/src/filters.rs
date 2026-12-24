@@ -817,7 +817,7 @@ mod builtins {
     /// join that attribute of the items instead of the items themselves.
     ///
     /// ```jinja
-    /// {{ "Foo Bar Baz" | join(", ") }} -> foo, bar, baz
+    /// {{ ["Foo", "Bar", "Baz"]|join(", ") }} -> Foo, Bar, Baz
     /// {{ users|join(", ", attribute="username") }}
     /// ```
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
