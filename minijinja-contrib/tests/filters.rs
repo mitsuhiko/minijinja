@@ -647,6 +647,11 @@ fn test_striptags() {
     );
     assert_eq!(striptags("AT&T<!-- a > b -->ok".into()), "AT&Tok");
     assert_eq!(striptags("AT&T <!-- a > b -->ok".into()), "AT&T ok");
+    assert_eq!(striptags("a<!-- x --->b".into()), "ab");
+    assert_eq!(striptags("a<!----- x ----->b".into()), "ab");
+    assert_eq!(striptags("a<!---->b<!------>c".into()), "abc");
+    assert_eq!(striptags("a<!-- x -- > y -->b".into()), "ab");
+    assert_eq!(striptags("a<!>b<!->c".into()), "abc");
     #[cfg(feature = "html_entities")]
     {
         assert_eq!(striptags("Hello W&ouml;rld".into()), "Hello Wörld");

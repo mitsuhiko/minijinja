@@ -551,7 +551,10 @@ pub fn striptags(s: String) -> String {
     for c in s.chars().map(Some).chain(Some(None)) {
         state = match (c, state) {
             (Some('<'), State::Text) => State::TagStart,
-            (Some('>'), State::Tag | State::TagStart) => State::Text,
+            (
+                Some('>'),
+                State::Tag | State::TagStart | State::CommentStart1 | State::CommentStart2,
+            ) => State::Text,
             (Some('!'), State::TagStart) => State::CommentStart1,
             (Some('-'), State::CommentStart1) => State::CommentStart2,
             (Some('-'), State::CommentStart2) => State::Comment,
@@ -562,7 +565,7 @@ pub fn striptags(s: String) -> String {
                 State::Entity
             }
             (Some('-'), State::Comment) => State::CommentEnd1,
-            (Some('-'), State::CommentEnd1) => State::CommentEnd2,
+            (Some('-'), State::CommentEnd1 | State::CommentEnd2) => State::CommentEnd2,
             (Some('>'), State::CommentEnd2) => State::Text,
             (_, State::CommentEnd1 | State::CommentEnd2) => State::Comment,
             (_, State::Entity) => {
