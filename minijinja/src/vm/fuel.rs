@@ -138,6 +138,15 @@ impl FuelTracker {
     }
 }
 
+/// Cost of running a straight-line sequence of instructions.
+#[cfg(feature = "macros")]
+pub(super) fn instruction_cost(ops: &[Instruction]) -> u64 {
+    cost_of(
+        ops.iter().filter(|op| consumes_fuel(op)).count(),
+        INSTRUCTION_COST,
+    )
+}
+
 /// Does an instruction consume fuel?
 fn consumes_fuel(instruction: &Instruction) -> bool {
     !matches!(

@@ -50,6 +50,51 @@ fn test_macro_fuel() {
     assert_eq!(err.kind(), ErrorKind::OutOfFuel);
 }
 
+#[cfg(all(feature = "macros", feature = "builtins"))]
+#[test]
+fn test_string_macro_fuel() {
+    let mut env = Environment::new();
+    env.add_template(
+        "test",
+        r#"
+        {%- macro m(x, fallback='?') -%}
+            {%- if x is string -%}
+                {{ x }}
+            {%- else -%}
+                {{ fallback }}
+            {%- endif -%}
+        {%- endmacro -%}
+        {{ m(text) }}{{ m(text, missing) }}{{ m(text, 'other') -}}
+        "#,
+    )
+    .unwrap();
+    // Re-registering the same test forces the regular macro execution path.
+    let mut reference = env.clone();
+    reference.add_test("string", minijinja::tests::is_string);
+    // This string is 64 bytes, costing exactly one fuel per copy.
+    let ctx = context!(text => "é".repeat(32));
+    let render = |env: &mut Environment, fuel| {
+        env.set_fuel(Some(fuel));
+        let tmpl = env.get_template("test").unwrap();
+        tmpl.render_captured(ctx.clone())
+            .map(|rv| (rv.output().to_owned(), rv.state().fuel_levels().unwrap()))
+            .map_err(|err| {
+                assert_eq!(err.kind(), ErrorKind::OutOfFuel);
+                #[cfg(feature = "debug")]
+                let range = err.range();
+                #[cfg(not(feature = "debug"))]
+                let range = ();
+                (err.line(), range)
+            })
+    };
+
+    let (_, (consumed, _)) = render(&mut reference, 1000).unwrap();
+    for fuel in 0..=consumed + 1 {
+        let expected = render(&mut reference, fuel);
+        assert_eq!(render(&mut env, fuel), expected, "fuel: {fuel}");
+    }
+}
+
 #[test]
 fn test_output_consumes_fuel() {
     let mut env = Environment::new();

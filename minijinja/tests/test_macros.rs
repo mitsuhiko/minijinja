@@ -142,6 +142,97 @@ fn test_macro_passing() {
     );
 }
 
+#[cfg(feature = "builtins")]
+const STRING_MACRO: &str = concat!(
+    "{% macro m(value, fallback='?') %}",
+    "{% if value is string %}{{ value }}{% else %}{{ fallback }}{% endif %}",
+    "{% endmacro %}",
+);
+
+#[cfg(feature = "builtins")]
+#[test]
+fn test_string_macro_arguments() {
+    let env = Environment::new();
+    let source = [
+        STRING_MACRO,
+        "{{ m('x') }}|{{ m(value='y') }}|{{ m(42, 'num') }}|{{ m(bytes) }}|{{ m() }}",
+    ]
+    .concat();
+    let ctx = context!(bytes => Value::from_bytes(b"abc".to_vec()));
+    assert_eq!(env.render_str(&source, ctx).unwrap(), "x|y|num|?|?");
+
+    for call in ["m('x', value='y')", "m('x', unknown=1)", "m('x', 1, 2)"] {
+        let source = [STRING_MACRO, "{{ ", call, " }}"].concat();
+        let err = env.render_str(&source, ()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::TooManyArguments);
+    }
+}
+
+#[cfg(feature = "builtins")]
+#[test]
+fn test_string_macro_formatting() {
+    let mut env = Environment::new();
+    let source = [
+        STRING_MACRO,
+        "{{ m('<') }}|{{ m('<'|safe) }}|{{ m('<'|safe) is safe }}",
+    ]
+    .concat();
+    assert_eq!(env.render_str(&source, ()).unwrap(), "<|<|False");
+    let rv = env.render_named_str("test.html", &source, ()).unwrap();
+    assert_eq!(rv, "&lt;|<|True");
+
+    env.set_formatter(|out, _, value| write!(out, "[{value}]").map_err(Into::into));
+    let source = [STRING_MACRO, "{{ m('x') }}"].concat();
+    assert_eq!(env.render_str(&source, ()).unwrap(), "[[x]]");
+}
+
+#[cfg(feature = "builtins")]
+#[test]
+fn test_string_macro_environment() {
+    let source = [STRING_MACRO, "{{ m('x') }}"].concat();
+    let mut env = Environment::new();
+    env.add_template("test", &source).unwrap();
+    let render = |env: &Environment| env.get_template("test").unwrap().render(());
+
+    // The string test can change after the macro has been compiled.
+    let mut overridden = env.clone();
+    overridden.add_test("string", |_: &Value| false);
+    assert_eq!(render(&overridden).unwrap(), "?");
+    let mut removed = env.clone();
+    removed.remove_test("string");
+    assert_eq!(render(&removed).unwrap_err().kind(), ErrorKind::UnknownTest);
+    assert_eq!(render(&env).unwrap(), "x");
+
+    env.set_recursion_limit(2);
+    let err = render(&env).unwrap_err();
+    assert_eq!(err.detail(), Some("recursion limit exceeded"));
+}
+
+#[cfg(feature = "builtins")]
+#[test]
+fn test_string_macro_whitespace_and_side_effects() {
+    let rv = render!(
+        r#"
+        {%- set ns = namespace(called=false) -%}
+        {%- macro mark() %}{% set ns.called = true %}{% endmacro -%}
+        {%- macro spaced(x) -%}
+            {%- if x is string %} {{ x }} {% else %}?{% endif -%}
+        {%- endmacro -%}
+        {%- macro checked(x, unused=mark()) -%}
+            {%- if x is string %}{{ x }}{% else %}?{% endif -%}
+        {%- endmacro -%}
+        {%- macro suffix(x) -%}
+            {%- if x is string %}{{ x }}{% else %}?{% endif %}!
+        {%- endmacro -%}
+        {%- macro other(x, y) -%}
+            {%- if x is string %}{{ y }}{% else %}?{% endif -%}
+        {%- endmacro -%}
+        {{ spaced('a') }}|{{ checked('b') }}|{{ ns.called }}|{{ suffix('x') }}|{{ other('x', 'y') -}}
+        "#
+    );
+    assert_eq!(rv, " a |b|True|x!|y");
+}
+
 #[cfg(feature = "multi_template")]
 #[test]
 fn test_no_leak() {

@@ -51,6 +51,36 @@ fn bench_loop_map_items(c: &mut Criterion) {
     });
 }
 
+fn bench_macro_render(c: &mut Criterion) {
+    let env = Environment::new();
+    let tmpl = env
+        .template_from_str(concat!(
+            "{% macro render(text) %}",
+            "{% if text is string %}{{ text }}{% else %}{{ text|join }}{% endif %}",
+            "{% endmacro %}",
+            "{% for message in messages %}{{ render(message.content) }}{% endfor %}",
+        ))
+        .unwrap();
+    let mut group = c.benchmark_group("macro_render");
+    let part = "This is a message with some plain text. ";
+    let short = part.repeat(5);
+    let long = part.repeat(50);
+    for (name, content, expected) in [
+        ("identity", Value::from(short.as_str()), &short),
+        ("identity_long", Value::from(long.as_str()), &long),
+        ("list_fallback", Value::from(vec![part; 5]), &short),
+    ] {
+        let ctx = context!(messages => vec![context!(content => content); 1000]);
+        assert_eq!(tmpl.render(ctx.clone()).unwrap(), expected.repeat(1000));
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                tmpl.render_captured_to(ctx.clone(), std::io::sink())
+                    .unwrap()
+            });
+        });
+    }
+}
+
 fn bench_tuple_ops(c: &mut Criterion) {
     let mut env = Environment::new();
     env.add_template(
@@ -88,6 +118,7 @@ pub fn criterion_benchmark(c: &mut Criterion) {
         b.iter(|| do_render(&env));
     });
     bench_loop_map_items(c);
+    bench_macro_render(c);
     bench_tuple_ops(c);
 }
 

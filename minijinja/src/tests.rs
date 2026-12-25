@@ -147,7 +147,8 @@ mod builtins {
         match v.0 {
             crate::value::ValueRepr::U128(x) => Some(x.0 % 2 != 0),
             // `fract` is NaN for infinity, so it is not an integer
-            crate::value::ValueRepr::F64(x) => (x.fract() == 0.0).then(|| x % 2.0 != 0.0),
+            crate::value::ValueRepr::F64(x) if x.fract() == 0.0 => Some(x % 2.0 != 0.0),
+            crate::value::ValueRepr::F64(_) => None,
             _ => i128::try_from(v).ok().map(|x| x % 2 != 0),
         }
     }

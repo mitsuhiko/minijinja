@@ -1474,7 +1474,7 @@ impl<'env> Executor<'env> {
     fn build_macro(stack: &mut Stack, state: &mut State, offset: u32, name: &str, flags: u8) {
         use crate::{compiler::instructions::MACRO_CALLER, vm::macro_object::Macro};
 
-        let arg_spec = stack.pop().try_iter().unwrap().collect();
+        let arg_spec: Vec<_> = stack.pop().try_iter().unwrap().collect();
         let closure = stack.pop().as_usize();
         let instructions_id = instructions_addr(state.instructions);
         state
@@ -1483,6 +1483,11 @@ impl<'env> Executor<'env> {
             .or_insert(state.instructions);
         stack.push(Value::from_object(Macro {
             name: Value::from(name),
+            string_branch: if flags & MACRO_CALLER == 0 {
+                macro_object::StringBranch::detect(state, offset, &arg_spec)
+            } else {
+                None
+            },
             arg_spec,
             instructions_id,
             offset,
