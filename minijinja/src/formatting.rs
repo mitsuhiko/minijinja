@@ -121,6 +121,7 @@ enum Type {
     LowerG,
     UpperG,
     Char,
+    Percent,
     String,
 }
 
@@ -140,6 +141,7 @@ impl Type {
             Type::LowerG => "general format ('g')",
             Type::UpperG => "general format ('G')",
             Type::Char => "character format ('c')",
+            Type::Percent => "percentage format ('%')",
             Type::String => "string format ('s')",
         }
     }
@@ -266,6 +268,7 @@ impl FormatSpec {
             | Type::UpperF
             | Type::LowerG
             | Type::UpperG
+            | Type::Percent
             | Type::Char => self.format_integer(if val { 1 } else { 0 }, false),
         }
     }
@@ -309,7 +312,8 @@ impl FormatSpec {
             | Type::LowerF
             | Type::UpperF
             | Type::LowerG
-            | Type::UpperG => Err(self.type_conversion_err("string", self.ty)),
+            | Type::UpperG
+            | Type::Percent => Err(self.type_conversion_err("string", self.ty)),
         }
     }
 
@@ -547,6 +551,10 @@ impl FormatSpec {
             Type::LowerG | Type::UpperG => {
                 self.number_in_general_format(val, self.ty == Type::UpperG)
             }
+            Type::Percent => {
+                let val = val as f64;
+                return self.format_float(if is_negative { -val } else { val });
+            }
         };
 
         Ok(self.format_integer_digits(number, sign))
@@ -637,16 +645,21 @@ impl FormatSpec {
                     Ok(self.format_number(&num, sign))
                 }
             }
-            Type::LowerF => {
+            Type::LowerF | Type::Percent => {
+                let is_percent = self.ty == Type::Percent;
+                let val = if is_percent { val * 100.0 } else { val };
                 if val.is_nan() {
                     // Sign has no meaning for NaN, so never print it
-                    Ok(self.format_number("nan", ""))
+                    Ok(self.format_number(if is_percent { "nan%" } else { "nan" }, ""))
                 } else if val.is_infinite() {
-                    Ok(self.format_number("inf", sign))
+                    Ok(self.format_number(if is_percent { "inf%" } else { "inf" }, sign))
                 } else {
                     let prec = self.precision.unwrap_or(6);
                     let num = Self::format_fixed(val.abs(), prec);
-                    let num = self.group_decimal_num(self.fix_decimal_point(num));
+                    let mut num = self.group_decimal_num(self.fix_decimal_point(num));
+                    if is_percent {
+                        num.push('%');
+                    }
                     Ok(self.format_number(&num, sign))
                 }
             }
@@ -734,6 +747,11 @@ impl FormatSpec {
             None => return format!("{}{num}", "0".repeat(fill_width)),
         };
 
+        // Infinity and NaN have no digits to group.
+        if !num.starts_with(|c: char| c.is_ascii_hexdigit()) {
+            return format!("{}{num}", "0".repeat(fill_width));
+        }
+
         // Find the length of the integer prefix that should be extended with '0'
         // padding and then get grouped according to the requested format. For
         // example, `12` is the target prefix in `12,345`, `12,345.67`, `12.345`,
@@ -746,7 +764,9 @@ impl FormatSpec {
         let first_separator = if let Some(point) = num.find('.') {
             num[0..point].find(sep).unwrap_or(point)
         } else {
-            num.find(sep).or(num.find(['e', 'E'])).unwrap_or(num.len())
+            num.find(sep)
+                .or(num.find(['e', 'E', '%']))
+                .unwrap_or(num.len())
         };
 
         let (prefix, grouped_suffix) = num.split_at(first_separator);
@@ -1061,6 +1081,7 @@ fn parse_type(cursor: &mut Cursor, style: FormatStyle) -> Result<Type, Error> {
         Some(b'x') => Type::LowerHex,
         Some(b'X') => Type::UpperHex,
         Some(b'c') => Type::Char,
+        Some(b'%') if FormatStyle::StrFormat == style => Type::Percent,
         Some(b's') => Type::String,
         Some(b'}') if FormatStyle::StrFormat == style => {
             // end of spec, return without consuming '}'
@@ -1334,7 +1355,7 @@ mod str_format_style {
     // width -> number
     // precision -> number
     // number -> [0-9]+
-    // type -> 'b' | 'd' | 'o' | 'x' | 'X' | 'e' | 'E' | 'f' | 'F' | 'g' | 'G' | 'c' | 's'
+    // type -> 'b' | 'd' | 'o' | 'x' | 'X' | 'e' | 'E' | 'f' | 'F' | 'g' | 'G' | 'c' | 's' | '%'
     pub(super) fn replacement_field<'s>(
         cursor: &mut Cursor<'s>,
     ) -> Result<ReplacementField<'s>, Error> {
