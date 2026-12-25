@@ -2140,53 +2140,80 @@ mod builtins {
 
     /// URL encodes a value.
     ///
-    /// If given a map it encodes the parameters into a query set, otherwise it
-    /// encodes the stringified value.  If the value is none or undefined, an
-    /// empty string is returned.
+    /// If given a map or a sequence of key/value pairs it encodes the parameters
+    /// into a query string, where spaces become `+` and slashes are escaped.
+    /// Otherwise it encodes the stringified value.  If the value is none or
+    /// undefined, an empty string is returned, and such parameters are skipped.
     ///
     /// ```jinja
     /// <a href="/search?{{ {"q": "my search", "lang": "fr"}|urlencode }}">Search</a>
+    /// <a href="/search?{{ [("tag", "a"), ("tag", "b")]|urlencode }}">Search</a>
     /// ```
     #[cfg_attr(docsrs, doc(cfg(all(feature = "builtins", feature = "urlencode"))))]
     #[cfg(feature = "urlencode")]
     pub fn urlencode(value: &Value) -> Result<String, Error> {
-        const SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
-            .remove(b'/')
+        const QUERY_SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
             .remove(b'.')
             .remove(b'-')
             .remove(b'_')
-            .remove(b'~')
-            .add(b' ');
+            .remove(b'~');
+        const SET: &percent_encoding::AsciiSet = &QUERY_SET.remove(b'/');
 
-        if value.kind() == ValueKind::Map {
-            let mut rv = String::new();
-            for k in ok!(value.try_iter()).checked() {
-                let k = ok!(k);
-                let v = ok!(value.get_item(&k));
-                if v.is_none() || v.is_undefined() {
-                    continue;
-                }
-                if !rv.is_empty() {
-                    rv.push('&');
-                }
-                write!(
-                    rv,
-                    "{}={}",
-                    percent_encoding::utf8_percent_encode(&k.to_string(), SET),
-                    percent_encoding::utf8_percent_encode(&v.to_string(), SET)
-                )
-                .unwrap();
+        fn push_param(rv: &mut String, key: &Value, value: &Value) {
+            if value.is_none() || value.is_undefined() {
+                return;
             }
-            Ok(rv)
-        } else {
-            match &value.0 {
+            if !rv.is_empty() {
+                rv.push('&');
+            }
+            for (idx, part) in [key, value].iter().enumerate() {
+                if idx > 0 {
+                    rv.push('=');
+                }
+                for chunk in percent_encoding::utf8_percent_encode(&part.to_string(), QUERY_SET) {
+                    rv.push_str(if chunk == "%20" { "+" } else { chunk });
+                }
+            }
+        }
+
+        match value.kind() {
+            ValueKind::Map => {
+                let mut rv = String::new();
+                for k in ok!(value.try_iter()).checked() {
+                    let k = ok!(k);
+                    let v = ok!(value.get_item(&k));
+                    push_param(&mut rv, &k, &v);
+                }
+                Ok(rv)
+            }
+            ValueKind::Seq | ValueKind::Iterable => {
+                let mut rv = String::new();
+                for pair in ok!(value.try_iter()).checked() {
+                    let pair = ok!(pair);
+                    let mut items = Vec::new();
+                    if matches!(pair.kind(), ValueKind::Seq | ValueKind::Iterable) {
+                        for item in ok!(pair.try_iter()).checked().take(3) {
+                            items.push(ok!(item));
+                        }
+                    }
+                    match items.as_slice() {
+                        [k, v] => push_param(&mut rv, k, v),
+                        _ => return Err(Error::new(
+                            ErrorKind::InvalidOperation,
+                            "cannot urlencode a sequence that does not consist of key/value pairs",
+                        )),
+                    }
+                }
+                Ok(rv)
+            }
+            _ => match &value.0 {
                 ValueRepr::None | ValueRepr::Undefined(..) => Ok("".into()),
                 ValueRepr::Bytes(b) => Ok(percent_encoding::percent_encode(b, SET).to_string()),
                 ValueRepr::String(..) | ValueRepr::SmallStr(_) => Ok(
                     percent_encoding::utf8_percent_encode(value.as_str().unwrap(), SET).to_string(),
                 ),
                 _ => Ok(percent_encoding::utf8_percent_encode(&value.to_string(), SET).to_string()),
-            }
+            },
         }
     }
 

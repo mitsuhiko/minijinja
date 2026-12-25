@@ -908,3 +908,15 @@ fn test_case_conversions() {
         assert_eq!(rv.as_str(), Some(expected), "{filter}({input:?})");
     }
 }
+
+#[test]
+#[cfg(feature = "urlencode")]
+fn test_urlencode_invalid_pairs() {
+    let env = Environment::new();
+    for value in ["[1, 2]", "[('a', 'b'), ('c',)]", "['ab']", "[(1, 2, 3)]"] {
+        let err = env
+            .render_str(&format!("{{{{ {value}|urlencode }}}}"), ())
+            .unwrap_err();
+        assert!(err.to_string().contains("key/value pairs"), "{err}");
+    }
+}

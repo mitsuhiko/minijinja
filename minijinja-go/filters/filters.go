@@ -4066,11 +4066,21 @@ func urlencodeString(input string) string {
 	return escaped
 }
 
+// encodeQuery appends a query string parameter. Unlike in paths, spaces are
+// encoded as "+" and slashes are escaped. None and undefined values are skipped.
+func encodeQuery(parts []string, key, val value.Value) []string {
+	if val.IsNone() || val.IsUndefined() {
+		return parts
+	}
+	return append(parts, url.QueryEscape(key.String())+"="+url.QueryEscape(val.String()))
+}
+
 // FilterUrlencode URL-encodes a value.
 //
-// If given a map, it encodes the parameters into a query string. Otherwise,
-// it encodes the stringified value. None and undefined values in maps are
-// skipped.
+// If given a map or a sequence of key/value pairs, it encodes the parameters
+// into a query string, where spaces become "+" and slashes are escaped.
+// Otherwise, it encodes the stringified value. None and undefined parameters
+// are skipped.
 //
 // Example:
 //
@@ -4080,17 +4090,34 @@ func urlencodeString(input string) string {
 // Template usage:
 //
 //	<a href="/search?{{ {"q": "my search", "lang": "en"}|urlencode }}">
+//	<a href="/search?{{ [("tag", "a"), ("tag", "b")]|urlencode }}">
 //	{{ "hello world"|urlencode }}
 //	  -> "hello%20world"
-func FilterUrlencode(_ State, val value.Value, _ []value.Value, _ map[string]value.Value) (value.Value, error) {
+func FilterUrlencode(state State, val value.Value, _ []value.Value, _ map[string]value.Value) (value.Value, error) {
 	// Check if it's a map (dict) - encode as query string
 	if m, ok := val.AsValueMap(); ok {
 		var parts []string
 		for k, v := range m.All() {
-			if v.IsNone() {
-				continue
+			parts = encodeQuery(parts, k, v)
+		}
+		return value.FromString(strings.Join(parts, "&")), nil
+	}
+
+	if val.Kind() == value.KindSeq || val.Kind() == value.KindIterable {
+		items, err := fuelItems(state, val)
+		if err != nil {
+			return value.Undefined(), err
+		}
+		var parts []string
+		for _, item := range items {
+			var pair []value.Value
+			if item.Kind() == value.KindSeq || item.Kind() == value.KindIterable {
+				pair = item.Iter()
 			}
-			parts = append(parts, urlencodeString(k.String())+"="+urlencodeString(v.String()))
+			if len(pair) != 2 {
+				return value.Undefined(), mjerrors.NewError(mjerrors.ErrInvalidOperation, "cannot urlencode a sequence that does not consist of key/value pairs")
+			}
+			parts = encodeQuery(parts, pair[0], pair[1])
 		}
 		return value.FromString(strings.Join(parts, "&")), nil
 	}
