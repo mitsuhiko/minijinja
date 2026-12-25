@@ -369,7 +369,7 @@ fn test_urlencode_with_struct() {
 
     insta::assert_snapshot!(
         minijinja::render!("{{ x|urlencode }}", x => Value::from_object(MyStruct)),
-        @"a=a%201&b=b%202"
+        @"a=a+1&b=b+2"
     );
 }
 

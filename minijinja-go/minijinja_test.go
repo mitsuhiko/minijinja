@@ -2287,6 +2287,8 @@ func TestUrlencodeFilter(t *testing.T) {
 	}{
 		{`{{ value|urlencode }}`, map[string]any{"value": "hello world"}, `hello%20world`},
 		{`{{ value|urlencode }}`, map[string]any{"value": "a=b&c=d"}, `a%3Db%26c%3Dd`},
+		{`{{ {"a/b": "c d+"}|urlencode }}`, nil, `a%2Fb=c+d%2B`},
+		{`{{ [("tag", "a b"), ("tag", "c"), ("skip", none)]|urlencode }}`, nil, `tag=a+b&tag=c`},
 	}
 
 	for _, test := range tests {
@@ -2665,6 +2667,19 @@ func TestTitleFilterWordBoundaries(t *testing.T) {
 		}
 		if result != c.expected {
 			t.Errorf("title(%q) = %q, want %q", c.input, result, c.expected)
+		}
+	}
+}
+
+func TestUrlencodeInvalidPairs(t *testing.T) {
+	env := NewEnvironment()
+	for _, val := range []string{`[1, 2]`, `[("a", "b"), ("c",)]`, `["ab"]`, `[(1, 2, 3)]`} {
+		tmpl, err := env.TemplateFromString("{{ " + val + "|urlencode }}")
+		if err != nil {
+			t.Fatalf("parse error for %s: %v", val, err)
+		}
+		if _, err := tmpl.Render(nil); err == nil || !strings.Contains(err.Error(), "key/value pairs") {
+			t.Errorf("%s: unexpected error %v", val, err)
 		}
 	}
 }
