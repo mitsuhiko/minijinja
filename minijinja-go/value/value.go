@@ -1387,7 +1387,11 @@ func (v Value) GetItem(key Value) Value {
 		}
 	case safeString:
 		if idx, ok := key.AsInt(); ok {
-			return stringCharAt(string(d), idx)
+			rv := stringCharAt(string(d), idx)
+			if s, ok := rv.AsString(); ok {
+				return FromSafeString(s)
+			}
+			return rv
 		}
 	case ItemGetter:
 		// Like get_value in Rust, objects resolve string keys as attributes

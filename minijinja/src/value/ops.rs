@@ -287,6 +287,15 @@ fn range_step_backwards(
     (0..length).map(move |i| (start as u64 - i as u64 * step) as usize)
 }
 
+/// Wraps the slice of a string, keeping it safe if the string was.
+fn sliced_string<T: Into<Value> + Into<String>>(safe: bool, rv: T) -> Value {
+    if safe {
+        Value::from_safe_string(rv.into())
+    } else {
+        rv.into()
+    }
+}
+
 /// Slices a value.
 ///
 /// Slicing an iterable backwards needs to consume it.  This happens right
@@ -333,6 +342,7 @@ pub fn slice(
     match value.0 {
         ValueRepr::String(..) | ValueRepr::SmallStr(_) => {
             let s = value.as_str().unwrap();
+            let safe = value.is_safe();
             if step == 1 {
                 // the common case of a contiguous slice can copy the bytes
                 // directly once the char offsets are known.
@@ -356,10 +366,11 @@ pub fn slice(
                     };
                     (byte_start, byte_end)
                 };
-                Ok(Value::from(&s[byte_start..byte_end]))
+                Ok(sliced_string(safe, &s[byte_start..byte_end]))
             } else if step > 0 {
                 let (start, len) = get_offset_and_len(start, stop, || s.chars().count());
-                Ok(Value::from(
+                Ok(sliced_string(
+                    safe,
                     s.chars()
                         .skip(start)
                         .take(len)
@@ -368,7 +379,8 @@ pub fn slice(
                 ))
             } else {
                 let chars: Vec<char> = s.chars().collect();
-                Ok(Value::from(
+                Ok(sliced_string(
+                    safe,
                     range_step_backwards(start, stop, step.unsigned_abs(), chars.len())
                         .map(move |i| chars[i])
                         .collect::<String>(),

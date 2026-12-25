@@ -1,0 +1,13 @@
+---
+source: minijinja/tests/test_templates.rs
+description: "{%- set s = a|safe -%}\n{%- macro m() %}<i>x</i>{% endmacro -%}\nslice: {{ s[:4] }}|{{ s[3:] }}|{{ s[:20] }}|{{ s[20:] }}\nstep: {{ s[::2] }}|{{ s[::-1] }}\nindex: {{ s[0] }}|{{ s[3] }}|{{ s[-1] }}|{{ s[20] }}\nmacro: {{ m()[:3] }}|{{ m()[0] }}\nconcat: {{ s[:3] ~ a[:3] }}\nnot safe: {{ a[:4] }}|{{ a[::-1] }}|{{ a[0] }}"
+info:
+  a: "<b>é</b>"
+input_file: minijinja/tests/inputs/slice_safe.html
+---
+slice: <b>é|é</b>|<b>é</b>|
+step: <><b|>b/<é>b<
+index: <|é|>|
+macro: <i>|<
+concat: <b>&lt;b&gt;
+not safe: &lt;b&gt;é|&gt;b&#x2f;&lt;é&gt;b&lt;|&lt;
