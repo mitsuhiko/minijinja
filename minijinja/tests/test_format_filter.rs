@@ -98,6 +98,24 @@ fn test_format_integer_as_string() {
 }
 
 #[test]
+fn test_format_integer_and_bool_as_string() {
+    let env = Environment::new();
+
+    // flags apply like for strings
+    assert_eq!(format_val(&env, 5, "05s"), "    5");
+    assert_eq!(format_val(&env, -7, "05s"), "   -7");
+    assert_eq!(format_val(&env, 5, "-05s"), "5    ");
+    assert_eq!(format_val(&env, 5, " s"), "5");
+    assert_eq!(format_val(&env, 12345, ".3s"), "123");
+    assert_eq!(format_val(&env, -12345, "6.3s"), "   -12");
+    assert_eq!(format_val(&env, u128::MAX, ".4s"), "3402");
+    assert_eq!(format_val(&env, true, ".2s"), "Tr");
+    assert_eq!(format_val(&env, false, "-6.2s"), "Fa    ");
+    // the integer conversions still pad with zeros
+    assert_eq!(format_val(&env, 5, "05d"), "00005");
+}
+
+#[test]
 fn test_format_float_as_string() {
     let env = Environment::new();
 

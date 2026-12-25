@@ -77,6 +77,8 @@ func TestFormatFilterFloatConversions(t *testing.T) {
 		{`{{ "%08.2f"|format(-inf) }}`, "-0000inf"},
 		{`{{ "%.2f|%e|%g"|format(true, false, true) }}`, "1.00|0.000000e+00|1"},
 		{`{{ "%.g|%.f|%#.e|%.s|%.d"|format(123456789, 1.5, 1.5, "abc", 7) }}`, "1e+08|2|2.e+00||7"},
+		{`{{ "%05s|%05s|%-05s|%05d"|format(5, -7, 5, 5) }}`, "    5|   -7|5    |00005"},
+		{`{{ "%.3s|%6.3s|%.2s"|format(12345, -12345, true) }}`, "123|   -12|Tr"},
 	}
 	env := NewEnvironment()
 	for _, tt := range tests {
