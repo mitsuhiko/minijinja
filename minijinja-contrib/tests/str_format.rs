@@ -141,6 +141,33 @@ fn test_format_floats() {
 }
 
 #[test]
+fn test_format_float_precision_without_type() {
+    for (expr, expected) in [
+        // zero keeps its decimal point
+        ("'{:.3}'.format(0.0)", "0.0"),
+        ("'{:.2}'.format(-0.0)", "-0.0"),
+        ("'{:+.6}'.format(0.0)", "+0.0"),
+        ("'{:#.3}'.format(0.0)", "0.00"),
+        ("'{:.1}'.format(0.0)", "0e+00"),
+        ("'{:.0}'.format(-0.0)", "-0e+00"),
+        // the exponent notation starts one digit earlier than for 'g'
+        ("'{:.3}'.format(100.0)", "1e+02"),
+        ("'{:.3}'.format(99.96)", "1e+02"),
+        ("'{:.1}'.format(1.0)", "1e+00"),
+        ("'{:#.1}'.format(1.0)", "1.e+00"),
+        ("'{:,.4}'.format(1234.0)", "1.234e+03"),
+        ("'{:.3}'.format(10.0)", "10.0"),
+        ("'{:.3}'.format(3.14159)", "3.14"),
+        ("'{:.0}'.format(0.5)", "0.5"),
+        // 'g' is unchanged
+        ("'{:.3g}'.format(100.0)", "100"),
+        ("'{:.3g}'.format(0.0)", "0"),
+    ] {
+        assert_eq!(eval_expr(expr).as_str(), Some(expected), "{expr}");
+    }
+}
+
+#[test]
 fn test_format_char() {
     assert_eq!(eval_expr("'{:c}'.format(65)").as_str(), Some("A"));
     assert_eq!(eval_expr("'{:c}'.format(97)").as_str(), Some("a"));

@@ -373,7 +373,10 @@ impl FormatSpec {
             .unwrap_or(6);
 
         let (manti, exp) = Self::mantissa_and_exp(val, precision - 1);
-        if exp >= -4 && exp < precision as i32 {
+        // Without a type, Python switches to the exponent notation one digit
+        // earlier than for 'g', to keep a digit after the decimal point.
+        let exp_limit = precision as i32 - i32::from(self.ty == Type::Default);
+        if exp >= -4 && exp < exp_limit {
             let decimal_places = (precision as i32 - 1 - exp) as usize;
             let num = Self::format_fixed(val, decimal_places);
             self.group_decimal_num(self.remove_insignificants(&num).to_owned())
@@ -600,11 +603,15 @@ impl FormatSpec {
                     };
                     Ok(self.format_number(&num, sign))
                 }
-                FpCategory::Zero => Ok(self.format_number("0", sign)),
-                FpCategory::Subnormal | FpCategory::Normal => {
+                FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => {
                     let mut num = self.number_in_general_format(val.abs(), false);
-                    if !num.contains(['.', 'e', 'E']) {
-                        num.push_str(".0");
+                    match num.find('e') {
+                        // '#' keeps the decimal point, so 1.0 becomes `1.e+00`
+                        Some(e) if self.alternate_form && !num[..e].contains('.') => {
+                            num.insert(e, '.')
+                        }
+                        None if !num.contains('.') => num.push_str(".0"),
+                        _ => {}
                     }
                     Ok(self.format_number(&num, sign))
                 }
