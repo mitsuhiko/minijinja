@@ -785,10 +785,8 @@ func formatPrintfValue(val value.Value, flags, width, precision string, verb byt
 
 	switch verb {
 	case 's':
-		if val.IsActualInt() {
-			return fmt.Sprintf(format, val.String()), nil
-		}
-		// Like in Python, only integers are zero padded.
+		// Like in Python, the value is formatted as a string, which is not
+		// zero padded.
 		format = "%" + strings.ReplaceAll(flags, "0", "") + width
 		if precision != "" {
 			format += "." + precision

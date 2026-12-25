@@ -250,7 +250,7 @@ impl FormatSpec {
             Type::String => match self.format_style {
                 FormatStyle::Printf => {
                     let text = if val { "True" } else { "False" };
-                    Ok(self.apply_padding(text.to_owned(), Align::Right))
+                    self.format_str(text.to_owned())
                 }
                 FormatStyle::StrFormat => Err(self.type_conversion_err("bool", Type::String)),
             },
@@ -449,7 +449,7 @@ impl FormatSpec {
     }
 
     fn format_integer(&self, val: u128, is_negative: bool) -> Result<String, Error> {
-        let mut sign = if is_negative {
+        let sign = if is_negative {
             "-"
         } else if self.print_sign {
             "+"
@@ -516,14 +516,18 @@ impl FormatSpec {
                 return Ok(self.format_char(c));
             }
             Type::String => {
-                if let FormatStyle::Printf = self.format_style {
-                    // printf-style formatting in Python ignores sign character flag
-                    // '+' when combined with 's' format.
-                    sign = if is_negative { "-" } else { "" };
-                    format!("{val}")
-                } else {
-                    return Err(self.type_conversion_err("integer", Type::String));
-                }
+                return match self.format_style {
+                    // printf-style formatting in Python formats integers with
+                    // `str()` for the 's' format, so only the width, the
+                    // precision and the '-' flag apply.
+                    FormatStyle::Printf => {
+                        let sign = if is_negative { "-" } else { "" };
+                        self.format_str(format!("{sign}{val}"))
+                    }
+                    FormatStyle::StrFormat => {
+                        Err(self.type_conversion_err("integer", Type::String))
+                    }
+                };
             }
             Type::LowerE => {
                 let (mant, exp) = Self::mantissa_and_exp(val, self.precision.unwrap_or(6));
