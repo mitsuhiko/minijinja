@@ -368,3 +368,31 @@ fn test_format_integral_grouping() {
     );
     assert!(eval_err_expr("'{:,x}'.format(1)").contains("',' cannot be specified with hex format"));
 }
+
+#[test]
+fn test_format_percent() {
+    for (expr, expected) in [
+        ("'{:%}|{:.1%}'.format(0.25, 0.256)", "25.000000%|25.6%"),
+        ("'{:+.0%}|{: .1%}'.format(-0.5, 0.25)", "-50%| 25.0%"),
+        ("'{:#.0%}|{:.1%}'.format(0.25, -0.0)", "25.%|-0.0%"),
+        ("'{:.0%}|{:.0%}'.format(2, True)", "200%|100%"),
+        ("'{:.0%}|{:>8.1%}'.format(False, 0.256)", "0%|   25.6%"),
+        ("'{:^7.0%}'.format(0.5)", "  50%  "),
+        ("'{:%<8.1%}'.format(0.256)", "25.6%%%%"),
+        ("'{:08.1%}'.format(0.256)", "00025.6%"),
+        ("'{:,.1%}'.format(12.345)", "1,234.5%"),
+        ("'{0:06,.0%}|{0:06_.0%}'.format(0.05)", "0,005%|0_005%"),
+        ("'{:%}|{:010,.0%}'.format(1e307, 1e307)", "inf%|000000inf%"),
+        (
+            "'{0:010,f}|{0:09_}'.format('inf'|float)",
+            "0000000inf|000000inf",
+        ),
+        ("'{:%}'.format('nan'|float)", "nan%"),
+        ("'{{:%}}'.format(0.5)", "{:%}"),
+    ] {
+        assert_eq!(eval_expr(expr).as_str(), Some(expected), "{expr}");
+    }
+    assert!(eval_err_expr("'{:%}'.format('a')")
+        .contains("'string' cannot be formatted in percentage format ('%')"));
+    assert!(eval_err_expr("'{:%%}'.format(0.5)").contains("expected closing '}'"));
+}
