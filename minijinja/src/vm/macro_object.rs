@@ -20,13 +20,13 @@ pub(crate) struct Macro {
     pub state_id: isize,
     pub closure: Option<usize>,
     pub caller_reference: bool,
-    pub string_branch: Option<StringBranch>,
+    pub(super) string_branch: Option<StringBranch>,
 }
 
 /// A macro that emits its first argument unchanged when it is a string.
 /// Check the compiled branch once per macro binding. The general interpreter
 /// remains responsible for every other branch.
-pub(super) struct StringBranch {
+pub(crate) struct StringBranch {
     #[cfg(feature = "fuel")]
     first_default: usize,
     #[cfg(feature = "fuel")]
