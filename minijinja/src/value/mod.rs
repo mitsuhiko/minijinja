@@ -1853,9 +1853,12 @@ impl Value {
                     dy.get_value(idx.as_ref().unwrap_or(key))
                 }
             },
-            ValueRepr::String(ref s, _) => {
+            ValueRepr::String(ref s, ty) => {
                 let idx = some!(index(key, || Some(s.chars().count())));
-                s.chars().nth(idx).map(Value::from)
+                s.chars().nth(idx).map(|c| match ty {
+                    StringType::Safe => Value::from_safe_string(c.into()),
+                    StringType::Normal => Value::from(c),
+                })
             }
             ValueRepr::SmallStr(ref s) => {
                 let idx = some!(index(key, || Some(s.as_str().chars().count())));
