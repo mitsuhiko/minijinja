@@ -409,3 +409,24 @@ fn test_reverse_none() {
     // the value API keeps returning none unchanged
     assert!(Value::from(()).reverse().unwrap().is_none());
 }
+
+#[test]
+fn test_undefined_format_star() {
+    for expr in [
+        "'%*d'|format(undefined, 42)",
+        "'%.*f'|format(undefined, 3.14)",
+    ] {
+        let source = format!("{{{{ {expr} }}}}");
+        for behavior in [
+            UndefinedBehavior::Lenient,
+            UndefinedBehavior::Chainable,
+            UndefinedBehavior::SemiStrict,
+            UndefinedBehavior::Strict,
+        ] {
+            let mut env = Environment::new();
+            env.set_undefined_behavior(behavior);
+            let err = env.render_str(&source, ()).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::InvalidOperation);
+        }
+    }
+}

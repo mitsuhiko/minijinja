@@ -454,4 +454,60 @@ fn test_format_error() {
 
     assert!(eval_err_expr("'% %s' | format('arg')")
         .contains("invalid conversion type '%' in format spec"));
+
+    assert!(eval_err_expr("'%*d' | format('5', 42)").contains("* wants int"));
+    assert!(eval_err_expr("'%.*f' | format(2.5, 3.14)").contains("* wants int"));
+    assert!(eval_err_expr("'%*d' | format(42)").contains("missing an argument for format spec"));
+    assert!(eval_err_expr("'%(k)*d' | format({'k': 42})").contains("* wants int"));
+    assert!(eval_err_expr("'%(k)*d' | format(5, {'k': 42})")
+        .contains("format argument must be a mapping"));
+    assert!(eval_err_expr("'%*%' | format(5, 6)").contains("invalid conversion type '%'"));
+    assert!(eval_err_expr("'%*%' | format(5)").contains("invalid conversion type '%'"));
+    assert!(eval_err_expr("'%*%' | format()").contains("invalid conversion type '%'"));
+    assert!(eval_err_expr("'%*5d' | format(1, 2)").contains("invalid conversion type '5'"));
+    assert!(eval_err_expr("'%*d' | format(1e20|int, 42)").contains("width/precision too large"));
+    assert!(eval_err_expr("'%*d' | format(-1e20|int, 42)").contains("width/precision too large"));
+}
+
+#[test]
+fn test_format_dynamic_width_and_precision() {
+    let env = Environment::new();
+
+    assert_eq!(eval_expr(&env, "'%*d' | format(5, 42)"), "   42");
+    assert_eq!(eval_expr(&env, "'%*d' | format(-5, 42)"), "42   ");
+    assert_eq!(eval_expr(&env, "'%0*d' | format(5, 42)"), "00042");
+    assert_eq!(eval_expr(&env, "'%0*d' | format(-5, 42)"), "42   ");
+    assert_eq!(eval_expr(&env, "'%+0*d' | format(-5, 42)"), "+42  ");
+    assert_eq!(eval_expr(&env, "'%0*d' | format(0, 42)"), "42");
+    assert_eq!(eval_expr(&env, "'%*ld' | format(5, 42)"), "   42");
+    assert_eq!(
+        eval_expr(&env, "'%*.*Lf' | format(8, 2, 3.14159)"),
+        "    3.14"
+    );
+    assert_eq!(eval_expr(&env, "'%*d' | format(5, 42, 99)"), "   42");
+    assert_eq!(eval_expr(&env, "'%*s' | format(5, 'hi')"), "   hi");
+    assert_eq!(eval_expr(&env, "'%*s' | format(-5, 'hi')"), "hi   ");
+    assert_eq!(eval_expr(&env, "'%*c' | format(-4, 'a')"), "a   ");
+
+    assert_eq!(eval_expr(&env, "'%.*f' | format(2, 3.14159)"), "3.14");
+    assert_eq!(eval_expr(&env, "'%.*f' | format(-2, 3.7)"), "4");
+    assert_eq!(eval_expr(&env, "'%.*s' | format(3, 'abcdef')"), "abc");
+    assert_eq!(eval_expr(&env, "'%.*s' | format(-2, 'abcdef')"), "");
+    assert_eq!(eval_expr(&env, "'%.*d' | format(4, 42)"), "0042");
+    assert_eq!(eval_expr(&env, "'%.*d' | format(-2, 42)"), "42");
+
+    assert_eq!(
+        eval_expr(&env, "'%*.*f' | format(8, 2, 3.14159)"),
+        "    3.14"
+    );
+    assert_eq!(
+        eval_expr(&env, "'%*.*f' | format(-8, 2, 3.14159)"),
+        "3.14    "
+    );
+    assert_eq!(
+        eval_expr(&env, "'%*.*s' | format(-5, -2, 'abcdef')"),
+        "     "
+    );
+    assert_eq!(eval_expr(&env, "'%*d' | format(true, 42)"), "42");
+    assert_eq!(eval_expr(&env, "'%*d' | format(false, 42)"), "42");
 }

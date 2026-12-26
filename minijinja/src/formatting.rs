@@ -160,8 +160,10 @@ struct FormatSpec {
     alternate_form: bool,
     zero_padded: bool,
     width: Option<usize>,
+    dynamic_width: bool,
     integer_grouping: Option<Separator>,
     precision: Option<usize>,
+    dynamic_precision: bool,
     ty: Type,
     format_style: FormatStyle,
     // offset within the input string where this spec begins
@@ -1190,19 +1192,28 @@ mod printf_style {
             zero_padded = false;
         }
 
-        let mut width = ok!(parse_number(cursor));
-        if zero_padded && width.is_none() {
+        let dynamic_width = cursor.advance_if(b'*');
+        let mut width = if dynamic_width {
+            None
+        } else {
+            ok!(parse_number(cursor))
+        };
+        if zero_padded && width.is_none() && !dynamic_width {
             // if '0' is not followed by width (i.e. digit+), then it should be parsed as
             // a width, not as zero-padding.
             zero_padded = false;
             width = Some(0);
         }
 
-        let precision = cursor
-            .advance_if(b'.')
-            .then(|| parse_number(cursor))
-            .transpose()?
-            .flatten();
+        let (dynamic_precision, precision) = if cursor.advance_if(b'.') {
+            if cursor.advance_if(b'*') {
+                (true, None)
+            } else {
+                (false, ok!(parse_number(cursor)))
+            }
+        } else {
+            (false, None)
+        };
 
         // length modifier is ignored in Python
         parse_len_modifier(cursor);
@@ -1214,8 +1225,10 @@ mod printf_style {
             alternate_form,
             zero_padded,
             width,
+            dynamic_width,
             integer_grouping: None,
             precision,
+            dynamic_precision,
             ty,
             format_style: FormatStyle::Printf,
             location,
@@ -1257,14 +1270,55 @@ mod printf_style {
             )
         }
 
+        fn next_star_arg(
+            args: &[Value],
+            arg_index: &mut usize,
+            location: usize,
+        ) -> Result<isize, Error> {
+            let val = ok!(args
+                .get(*arg_index)
+                .ok_or_else(|| missing_arg_err(location)));
+            *arg_index += 1;
+            if !(val.is_integer() || matches!(val.kind(), ValueKind::Bool)) {
+                return Err(Error::new(
+                    ErrorKind::InvalidOperation,
+                    format!("* wants int in format spec at offset '{}'", location),
+                ));
+            }
+            isize::try_from(val.clone()).map_err(|_| {
+                Error::new(
+                    ErrorKind::InvalidOperation,
+                    format!(
+                        "width/precision too large in format spec at offset '{}'",
+                        location
+                    ),
+                )
+            })
+        }
+
         while let Some(token) = ok!(input.next_token()) {
             match token {
                 Token::Literal(lit) => result.push_str(lit),
                 Token::Replace(ReplacementField {
                     field_name,
-                    format_spec,
+                    mut format_spec,
                     ..
                 }) => {
+                    if format_spec.dynamic_width {
+                        let w = ok!(next_star_arg(args, &mut arg_index, format_spec.location));
+                        if w < 0 {
+                            format_spec.fill_align = Some(FillAlign {
+                                fill: None,
+                                align: Align::Left,
+                            });
+                            format_spec.zero_padded = false;
+                        }
+                        format_spec.width = Some(w.unsigned_abs());
+                    }
+                    if format_spec.dynamic_precision {
+                        let p = ok!(next_star_arg(args, &mut arg_index, format_spec.location));
+                        format_spec.precision = Some(p.max(0) as usize);
+                    }
                     let arg = {
                         if let Some(FieldName::MappingKey(key)) = field_name {
                             // only a mapping as an argument is expected, and the key must be
@@ -1353,8 +1407,10 @@ mod str_format_style {
                 alternate_form: false,
                 zero_padded: false,
                 width: None,
+                dynamic_width: false,
                 integer_grouping: None,
                 precision: None,
+                dynamic_precision: false,
                 ty: Type::Default,
                 format_style: FormatStyle::StrFormat,
                 location,
@@ -1525,8 +1581,10 @@ mod str_format_style {
             alternate_form,
             zero_padded,
             width,
+            dynamic_width: false,
             integer_grouping,
             precision,
+            dynamic_precision: false,
             ty,
             format_style: FormatStyle::StrFormat,
             location,
