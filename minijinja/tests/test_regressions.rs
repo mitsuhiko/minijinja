@@ -352,3 +352,23 @@ fn test_do_accepts_any_expression() {
     assert_eq!(rendered, "after");
     assert_eq!(calls.lock().unwrap().as_slice(), ["some_call"]);
 }
+
+#[cfg(feature = "builtins")]
+#[test]
+fn test_huge_slice_and_batch_counts_fail() {
+    let env = Environment::new();
+    for source in [
+        "{{ [1, 2, 3]|slice(9223372036854775807) }}",
+        "{{ []|slice(100000001) }}",
+        "{{ [1]|batch(9223372036854775807, 0) }}",
+    ] {
+        let err = env.render_str(source, ()).unwrap_err();
+        assert_eq!(err.kind(), minijinja::ErrorKind::InvalidOperation);
+    }
+    // without a fill value a huge batch size is harmless
+    assert_eq!(
+        env.render_str("{{ [1]|batch(9223372036854775807) }}", ())
+            .unwrap(),
+        "[[1]]"
+    );
+}
