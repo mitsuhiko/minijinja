@@ -1839,6 +1839,10 @@ mod builtins {
         );
         // every slice is a new list
         ok!(state.ensure_slots(count.saturating_add(items.len())));
+        // the result has `count` slices, even if there are no items
+        if count > crate::value::ops::MAX_REPEATED_SEQUENCE_LEN {
+            return Err(Error::new(ErrorKind::InvalidOperation, "too many slices"));
+        }
         let len = items.len();
         let items_per_slice = len / count;
         let slices_with_extra = len % count;
@@ -1912,6 +1916,12 @@ mod builtins {
         if !tmp.is_empty() {
             if let Some(filler) = fill_with {
                 ok!(state.ensure_slots(count - tmp.len()));
+                if count > crate::value::ops::MAX_REPEATED_SEQUENCE_LEN {
+                    return Err(Error::new(
+                        ErrorKind::InvalidOperation,
+                        "batch is too large to fill",
+                    ));
+                }
                 for _ in 0..count - tmp.len() {
                     tmp.push(filler.clone());
                 }
