@@ -94,6 +94,93 @@ func TestFormatFilterFloatConversions(t *testing.T) {
 	}
 }
 
+func TestFormatFilterDynamicWidthAndPrecision(t *testing.T) {
+	tests := []struct {
+		template string
+		expected string
+	}{
+		{`{{ "%*d"|format(5, 42) }}`, "   42"},
+		{`{{ "%*d"|format(-5, 42) }}`, "42   "},
+		{`{{ "%0*d"|format(5, 42) }}`, "00042"},
+		{`{{ "%0*d"|format(-5, 42) }}`, "42   "},
+		{`{{ "%+0*d"|format(-5, 42) }}`, "+42  "},
+		{`{{ "%0*d"|format(0, 42) }}`, "42"},
+		{`{{ "%*ld"|format(5, 42) }}`, "   42"},
+		{`{{ "%*.*Lf"|format(8, 2, 3.14159) }}`, "    3.14"},
+		{`{{ "%*d"|format(5, 42, 99) }}`, "   42"},
+		{`{{ "%*s"|format(5, "hi") }}`, "   hi"},
+		{`{{ "%*s"|format(-5, "hi") }}`, "hi   "},
+		{`{{ "%*c"|format(-4, "a") }}`, "a   "},
+		{`{{ "%.*f"|format(2, 3.14159) }}`, "3.14"},
+		{`{{ "%.*f"|format(-2, 3.7) }}`, "4"},
+		{`{{ "%.*s"|format(3, "abcdef") }}`, "abc"},
+		{`{{ "%.*s"|format(-2, "abcdef") }}`, ""},
+		{`{{ "%.*d"|format(4, 42) }}`, "0042"},
+		{`{{ "%.*d"|format(-2, 42) }}`, "42"},
+		{`{{ "%*.*f"|format(8, 2, 3.14159) }}`, "    3.14"},
+		{`{{ "%*.*f"|format(-8, 2, 3.14159) }}`, "3.14    "},
+		{`{{ "%*.*s"|format(-5, -2, "abcdef") }}`, "     "},
+		{`{{ "%*d"|format(true, 42) }}`, "42"},
+		{`{{ "%*d"|format(false, 42) }}`, "42"},
+	}
+	env := NewEnvironment()
+	for _, tt := range tests {
+		tmpl, err := env.TemplateFromString(tt.template)
+		if err != nil {
+			t.Fatalf("parse error for %s: %v", tt.template, err)
+		}
+		result, err := tmpl.Render(nil)
+		if err != nil {
+			t.Fatalf("render error for %s: %v", tt.template, err)
+		}
+		if result != tt.expected {
+			t.Errorf("%s: expected %q, got %q", tt.template, tt.expected, result)
+		}
+	}
+
+	errCases := []struct {
+		template string
+		wantErr  string
+	}{
+		{`{{ "%*d"|format("5", 42) }}`, "* wants int"},
+		{`{{ "%.*f"|format(2.5, 3.14) }}`, "* wants int"},
+		{`{{ "%*d"|format(42) }}`, "missing an argument"},
+		{`{{ "%(k)*d"|format({"k": 42}) }}`, "* wants int"},
+		{`{{ "%(k)*d"|format(5, {"k": 42}) }}`, "format argument must be a mapping"},
+		{`{{ "%*%"|format(5, 6) }}`, "invalid format verb '%'"},
+		{`{{ "%*%"|format(5) }}`, "invalid format verb '%'"},
+		{`{{ "%*%"|format() }}`, "invalid format verb '%'"},
+		{`{{ "%*5d"|format(1, 2) }}`, "invalid format verb '5'"},
+		{`{{ "%*d"|format(5000000000, 42) }}`, "too large"},
+		{`{{ "%*d"|format(-5000000000, 42) }}`, "too large"},
+		{`{{ "%*d"|format(1e20|int, 42) }}`, "too large"},
+	}
+	for _, tt := range errCases {
+		tmpl, err := env.TemplateFromString(tt.template)
+		if err != nil {
+			t.Fatalf("parse error for %s: %v", tt.template, err)
+		}
+		if _, err := tmpl.Render(nil); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+			t.Errorf("%s: expected error containing %q, got %v", tt.template, tt.wantErr, err)
+		}
+	}
+
+	for _, behavior := range []UndefinedBehavior{UndefinedLenient, UndefinedChainable, UndefinedSemiStrict, UndefinedStrict} {
+		e := NewEnvironment()
+		e.SetUndefinedBehavior(behavior)
+		for _, expr := range []string{`{{ "%*d"|format(undef, 42) }}`, `{{ "%.*f"|format(undef, 3.14) }}`} {
+			tmpl, err := e.TemplateFromString(expr)
+			if err != nil {
+				t.Fatalf("parse error: %v", err)
+			}
+			_, err = tmpl.Render(nil)
+			if err == nil || !strings.Contains(err.Error(), "* wants int") {
+				t.Errorf("%s (%v): expected error, got %v", expr, behavior, err)
+			}
+		}
+	}
+}
+
 func TestOperatorAliases(t *testing.T) {
 	env := NewEnvironment()
 	tmpl, err := env.TemplateFromString(`{{ [1,2,3]|select("==", 2)|join(",") }}|{{ [1,2,3]|select("!=", 2)|join(",") }}|{{ [1,2,3]|select("lessthan", 3)|join(",") }}|{{ [1,2,3]|select("greaterthan", 1)|join(",") }}`)

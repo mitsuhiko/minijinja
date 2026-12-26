@@ -661,6 +661,28 @@ func formatPrintfWith(formatStr string, args []value.Value, transform func(value
 	var out strings.Builder
 	argIndex := 0
 
+	nextStarArg := func(location int) (int64, error) {
+		if argIndex >= len(args) {
+			return 0, mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("missing an argument for format spec at offset %d", location))
+		}
+		v := args[argIndex]
+		argIndex++
+		if v.IsActualInt() {
+			n, _ := v.AsInt()
+			return n, nil
+		}
+		if v.Kind() == value.KindNumber && !v.IsActualFloat() {
+			return 0, mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("width/precision too large in format spec at offset %d", location))
+		}
+		if v.Kind() == value.KindBool {
+			if b, _ := v.AsBool(); b {
+				return 1, nil
+			}
+			return 0, nil
+		}
+		return 0, mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("* wants int in format spec at offset %d", location))
+	}
+
 	for i := 0; i < len(formatStr); {
 		if formatStr[i] != '%' {
 			out.WriteByte(formatStr[i])
@@ -692,23 +714,36 @@ func formatPrintfWith(formatStr string, args []value.Value, transform func(value
 		}
 		flags := formatStr[flagsStart:i]
 
-		widthStart := i
-		for i < len(formatStr) && formatStr[i] >= '0' && formatStr[i] <= '9' {
+		dynamicWidth := false
+		width := ""
+		if i < len(formatStr) && formatStr[i] == '*' {
+			dynamicWidth = true
 			i++
-		}
-		width := formatStr[widthStart:i]
-
-		precision := ""
-		if i < len(formatStr) && formatStr[i] == '.' {
-			i++
-			precStart := i
+		} else {
+			widthStart := i
 			for i < len(formatStr) && formatStr[i] >= '0' && formatStr[i] <= '9' {
 				i++
 			}
-			precision = formatStr[precStart:i]
-			if precision == "" {
-				// Like in Python, a dot without digits is a precision of 0.
-				precision = "0"
+			width = formatStr[widthStart:i]
+		}
+
+		dynamicPrecision := false
+		precision := ""
+		if i < len(formatStr) && formatStr[i] == '.' {
+			i++
+			if i < len(formatStr) && formatStr[i] == '*' {
+				dynamicPrecision = true
+				i++
+			} else {
+				precStart := i
+				for i < len(formatStr) && formatStr[i] >= '0' && formatStr[i] <= '9' {
+					i++
+				}
+				precision = formatStr[precStart:i]
+				if precision == "" {
+					// Like in Python, a dot without digits is a precision of 0.
+					precision = "0"
+				}
 			}
 		}
 
@@ -724,6 +759,24 @@ func formatPrintfWith(formatStr string, args []value.Value, transform func(value
 
 		if !strings.ContainsRune("cdiouxXeEfFgGs", rune(verb)) {
 			return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("invalid format verb '%c'", verb))
+		}
+
+		if dynamicWidth {
+			w, err := nextStarArg(location)
+			if err != nil {
+				return "", err
+			}
+			if w < 0 {
+				flags = strings.ReplaceAll(flags, "0", "") + "-"
+			}
+			width = strings.TrimPrefix(strconv.FormatInt(w, 10), "-")
+		}
+		if dynamicPrecision {
+			p, err := nextStarArg(location)
+			if err != nil {
+				return "", err
+			}
+			precision = strconv.FormatInt(max(p, 0), 10)
 		}
 
 		var arg value.Value
@@ -754,6 +807,11 @@ func formatPrintfWith(formatStr string, args []value.Value, transform func(value
 			if err != nil {
 				return "", err
 			}
+		}
+
+		if (dynamicWidth && parseFormatNumber(width) > maxFormatPadding) ||
+			(dynamicPrecision && parseFormatNumber(precision) > maxFormatPadding) {
+			return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, fmt.Sprintf("format spec at offset %d is too large", location))
 		}
 
 		formatted, err := formatPrintfValue(arg, flags, width, precision, verb, location)
