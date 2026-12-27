@@ -633,6 +633,26 @@ fn test_wordwrap_positional_args() {
 }
 
 #[test]
+fn test_striptags_preserves_unterminated_tags() {
+    for (input, expected) in [
+        ("a < b", "a < b"),
+        ("a <3 b", "a <3 b"),
+        ("trailing <", "trailing <"),
+        ("<", "<"),
+        ("<b>bold</b> and <unclosed", "bold and <unclosed"),
+        ("AT&T < more &amp; more", "AT&T < more & more"),
+        ("a < b < c", "a < b < c"),
+        ("a <! b", "a <! b"),
+        ("a <!- b", "a <!- b"),
+        ("a <   b   ", "a < b"),
+        ("a < b > c", "a c"),
+        ("a<!-- unclosed", "a"),
+    ] {
+        assert_eq!(striptags(input.into()), expected, "input: {input:?}");
+    }
+}
+
+#[test]
 fn test_striptags() {
     assert_eq!(striptags("   <a> Hello </a>   ".into()), "Hello");
     assert_eq!(striptags("Hello &amp World!&gt;".into()), "Hello & World!>");
@@ -640,7 +660,10 @@ fn test_striptags() {
         striptags("Hello &amp; World!&gt;".into()),
         "Hello & World!>"
     );
-    assert_eq!(striptags("Hello &amp< World!&gt;".into()), "Hello &");
+    assert_eq!(
+        striptags("Hello &amp< World!&gt;".into()),
+        "Hello &< World!>"
+    );
     assert_eq!(
         striptags("<!-- <a href='x'>blah</a> -->haha".into()),
         "haha"
