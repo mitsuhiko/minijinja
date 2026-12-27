@@ -908,3 +908,18 @@ fn test_case_conversions() {
         assert_eq!(rv.as_str(), Some(expected), "{filter}({input:?})");
     }
 }
+
+#[test]
+fn test_sort_nested_attribute_missing_parent() {
+    let env = Environment::new();
+    let items = "[{'a': {'b': 3}, 'n': 'x'}, {'n': 'y'}, {'a': {'b': 1}, 'n': 'z'}]";
+
+    // An item without the parent attribute sorts like any other undefined
+    // value and must not stop the other items from being ordered.
+    for (args, expected) in [("", "y,z,x"), (", reverse=true", "x,z,y")] {
+        let tmpl = format!(
+            "{{{{ {items} | sort(attribute='a.b'{args}) | map(attribute='n') | join(',') }}}}"
+        );
+        assert_eq!(env.render_str(&tmpl, ()).unwrap(), expected);
+    }
+}

@@ -540,16 +540,14 @@ mod builtins {
     ///
     /// Keyed sorts funnel through this so that keys are computed only once per
     /// item and only a single sort implementation is emitted for all of them.
-    /// A `None` key compares equal to everything.
     #[inline(never)]
     fn sort_keyed(
-        items: &mut [(Option<Value>, Value)],
+        items: &mut [(Value, Value)],
         case_sensitive: bool,
         reverse: bool,
     ) -> Result<(), Error> {
-        safe_sort(items, |a, b| match (&a.0, &b.0) {
-            (Some(a), Some(b)) => cmp_helper(a, b, case_sensitive, reverse),
-            _ => Ordering::Equal,
+        safe_sort(items, |a, b| {
+            cmp_helper(&a.0, &b.0, case_sensitive, reverse)
         })
     }
 
@@ -1730,7 +1728,7 @@ mod builtins {
                                 _ => part,
                             }
                         }));
-                        (Some(key), item)
+                        (key, item)
                     })
                     .collect()
             } else {
@@ -1738,7 +1736,7 @@ mod builtins {
                 let key = if !keys.is_empty() { keys[0] } else { attr };
                 items
                     .into_iter()
-                    .map(|item| (item.get_path(key).ok(), item))
+                    .map(|item| (item.get_path_or_default(key, &Value::UNDEFINED), item))
                     .collect()
             };
             ok!(sort_keyed(&mut keyed, case_sensitive, reverse));
@@ -2503,7 +2501,7 @@ mod builtins {
         }
         let mut keyed: Vec<_> = items
             .into_iter()
-            .map(|item| (Some(item.get_path_or_default(attr, &default)), item))
+            .map(|item| (item.get_path_or_default(attr, &default), item))
             .collect();
         ok!(sort_keyed(&mut keyed, case_sensitive, false));
         ok!(kwargs.assert_all_used());
@@ -2552,7 +2550,6 @@ mod builtins {
         // (the sort is stable) when keys compare equal but are not identical
         // such as `"CA"` and `"ca"` or `1` and `1.0`.
         for (group_by, item) in keyed {
-            let group_by = group_by.unwrap_or_default();
             let starts_group = grouper.as_ref().map_or(true, |current| {
                 cmp_helper(current, &group_by, case_sensitive, false) != Ordering::Equal
             });
