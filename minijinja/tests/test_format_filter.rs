@@ -455,3 +455,16 @@ fn test_format_error() {
     assert!(eval_err_expr("'% %s' | format('arg')")
         .contains("invalid conversion type '%' in format spec"));
 }
+
+#[test]
+fn test_format_dot_without_precision_digits() {
+    let env = Environment::new();
+
+    assert_eq!(eval_expr(&env, "'%.f' | format(2.7)"), "3");
+    assert_eq!(eval_expr(&env, "'%.F' | format(-2.7)"), "-3");
+    assert_eq!(eval_expr(&env, "'%.e' | format(2.7)"), "3e+00");
+    assert_eq!(eval_expr(&env, "'%#.f' | format(3.0)"), "3.");
+    assert_eq!(eval_expr(&env, "'%8.f|' | format(2.7)"), "       3|");
+    assert_eq!(eval_expr(&env, "'%.f' | format(7)"), "7");
+    assert_eq!(eval_expr(&env, "'%.s|' | format('abc')"), "|");
+}

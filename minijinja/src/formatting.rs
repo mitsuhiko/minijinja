@@ -1198,11 +1198,12 @@ mod printf_style {
             width = Some(0);
         }
 
+        // like in Python, a dot without digits is a precision of 0
         let precision = cursor
             .advance_if(b'.')
             .then(|| parse_number(cursor))
             .transpose()?
-            .flatten();
+            .map(Option::unwrap_or_default);
 
         // length modifier is ignored in Python
         parse_len_modifier(cursor);
