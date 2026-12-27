@@ -1543,7 +1543,7 @@ func FilterReverse(state State, val value.Value, _ []value.Value, _ map[string]v
 		items = val.Iter()
 	} else {
 		var err error
-		if items, err = fuelItems(state, val); err != nil {
+		if items, err = fuelOf(state).Items(val); err != nil {
 			return value.Undefined(), err
 		}
 	}
@@ -1585,12 +1585,12 @@ func FilterReverse(state State, val value.Value, _ []value.Value, _ map[string]v
 //	{{ users|sort(attribute="age", reverse=true) }}
 //	{{ cities|sort(attribute="name, state") }}
 func FilterSort(state State, val value.Value, args []value.Value, kwargs map[string]value.Value) (value.Value, error) {
-	items, iterErr := tryFuelItems(state, val)
+	if err := assertNotUndefined(state, val); err != nil {
+		return value.Undefined(), err
+	}
+	items, iterErr := fuelListItems(state, val)
 	if iterErr != nil {
 		return value.Undefined(), iterErr
-	}
-	if items == nil {
-		return val, nil
 	}
 	if err := chargeSort(state, len(items)); err != nil {
 		return value.Undefined(), err
@@ -1752,15 +1752,9 @@ func FilterJoin(state State, val value.Value, args []value.Value, kwargs map[str
 	if err := assertNotUndefined(state, val); err != nil {
 		return value.Undefined(), err
 	}
-	if val.IsNone() || val.IsUndefined() {
-		val = value.FromSlice(nil)
-	}
-	items, err := fuelOf(state).Items(val)
+	items, err := fuelItemsOr(state, val, fmt.Sprintf("cannot join value of type %s", val.Kind()))
 	if err != nil {
 		return value.Undefined(), err
-	}
-	if items == nil {
-		return val, nil
 	}
 	items, err = mapAttribute(items, params)
 	if err != nil {
@@ -1863,14 +1857,11 @@ func FilterList(state State, val value.Value, _ []value.Value, _ map[string]valu
 		return value.FromSlice(nil), nil
 	}
 
-	items, err := fuelItems(state, val)
+	items, err := fuelListItems(state, val)
 	if err != nil {
 		return value.Undefined(), err
 	}
-	if items != nil {
-		return value.FromSlice(items), nil
-	}
-	return value.FromSlice(nil), nil
+	return value.FromSlice(items), nil
 }
 
 // FilterUnique returns unique items from an iterable.
@@ -1898,9 +1889,6 @@ func FilterUnique(state State, val value.Value, args []value.Value, kwargs map[s
 	items, iterErr := tryFuelItems(state, val)
 	if iterErr != nil {
 		return value.Undefined(), iterErr
-	}
-	if items == nil {
-		return val, nil
 	}
 
 	params, err := filterParams(args, kwargs, "case_sensitive", "attribute")
@@ -2038,7 +2026,7 @@ func FilterMax(state State, val value.Value, args []value.Value, kwargs map[stri
 // minMax returns the smallest or largest item by key (-1 for min, 1 for max).
 // The first item is returned when multiple items have equal keys.
 func minMax(state State, val value.Value, args []value.Value, kwargs map[string]value.Value, want int) (value.Value, error) {
-	items, err := fuelOf(state).Items(val)
+	items, err := fuelListItems(state, val)
 	if err != nil {
 		return value.Undefined(), err
 	}
@@ -2186,9 +2174,6 @@ func FilterBatch(state State, val value.Value, args []value.Value, kwargs map[st
 	if iterErr != nil {
 		return value.Undefined(), iterErr
 	}
-	if items == nil {
-		return value.Undefined(), mjerrors.NewError(mjerrors.ErrInvalidOperation, "cannot batch non-iterable")
-	}
 
 	if len(kwargs) > 0 {
 		return value.Undefined(), mjerrors.NewError(mjerrors.ErrTooManyArguments, "too many keyword arguments")
@@ -2269,9 +2254,6 @@ func FilterSlice(state State, val value.Value, args []value.Value, kwargs map[st
 	items, iterErr := tryFuelItems(state, val)
 	if iterErr != nil {
 		return value.Undefined(), iterErr
-	}
-	if items == nil {
-		return value.Undefined(), mjerrors.NewError(mjerrors.ErrInvalidOperation, "cannot slice non-iterable")
 	}
 
 	if len(kwargs) > 0 {
@@ -2364,9 +2346,6 @@ func FilterMap(state State, val value.Value, args []value.Value, kwargs map[stri
 	items, iterErr := tryFuelItems(state, val)
 	if iterErr != nil {
 		return value.Undefined(), iterErr
-	}
-	if items == nil {
-		return val, nil
 	}
 
 	// Check for filter name as first positional arg
@@ -2472,9 +2451,6 @@ func FilterSelect(state State, val value.Value, args []value.Value, kwargs map[s
 	if iterErr != nil {
 		return value.Undefined(), iterErr
 	}
-	if items == nil {
-		return val, nil
-	}
 
 	// Get test name if provided
 	var testName string
@@ -2529,9 +2505,6 @@ func FilterReject(state State, val value.Value, args []value.Value, kwargs map[s
 	items, iterErr := tryFuelItems(state, val)
 	if iterErr != nil {
 		return value.Undefined(), iterErr
-	}
-	if items == nil {
-		return val, nil
 	}
 
 	// Get test name if provided
@@ -2589,9 +2562,6 @@ func FilterSelectAttr(state State, val value.Value, args []value.Value, kwargs m
 	items, iterErr := tryFuelItems(state, val)
 	if iterErr != nil {
 		return value.Undefined(), iterErr
-	}
-	if items == nil {
-		return val, nil
 	}
 
 	if len(args) < 1 {
@@ -2655,9 +2625,6 @@ func FilterRejectAttr(state State, val value.Value, args []value.Value, kwargs m
 	items, iterErr := tryFuelItems(state, val)
 	if iterErr != nil {
 		return value.Undefined(), iterErr
-	}
-	if items == nil {
-		return val, nil
 	}
 
 	if len(args) < 1 {
@@ -2732,9 +2699,6 @@ func FilterGroupBy(state State, val value.Value, args []value.Value, kwargs map[
 	items, err := fuelItems(state, val)
 	if err != nil {
 		return value.Undefined(), err
-	}
-	if items == nil {
-		return val, nil
 	}
 	if err := chargeSort(state, len(items)); err != nil {
 		return value.Undefined(), err
@@ -3020,7 +2984,8 @@ func FilterChain(state State, val value.Value, args []value.Value, _ map[string]
 	}
 
 	// Get items from first value.  Unlike in Rust, chains are materialized,
-	// so every item is charged.
+	// so every item is charged.  Rust only fails for a value that cannot be
+	// iterated once the iteration gets there, so such a value is skipped here.
 	items, err := fuelOf(state).Items(val)
 	if err != nil {
 		return value.Undefined(), err
@@ -3033,9 +2998,7 @@ func FilterChain(state State, val value.Value, args []value.Value, _ map[string]
 		if err != nil {
 			return value.Undefined(), err
 		}
-		if argItems != nil {
-			items = append(items, argItems...)
-		}
+		items = append(items, argItems...)
 	}
 
 	if allSeq {
@@ -3107,7 +3070,7 @@ func FilterZip(state State, val value.Value, args []value.Value, _ map[string]va
 	// every item is charged.
 	var seqs [][]value.Value
 	for _, v := range append([]value.Value{val}, args...) {
-		items, err := fuelOf(state).Items(v)
+		items, err := fuelItemsOr(state, v, fmt.Sprintf("zip filter argument must be iterable, got %s", v.Kind()))
 		if err != nil {
 			return value.Undefined(), err
 		}
@@ -3117,10 +3080,6 @@ func FilterZip(state State, val value.Value, args []value.Value, _ map[string]va
 	// Find minimum length
 	minLen := math.MaxInt
 	for _, seq := range seqs {
-		if seq == nil {
-			minLen = 0
-			break
-		}
 		if len(seq) < minLen {
 			minLen = len(seq)
 		}
