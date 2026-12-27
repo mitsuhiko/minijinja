@@ -73,18 +73,28 @@ pub fn pluralize(
 
 /// Chooses a random element from a sequence or string.
 ///
+/// This also accepts iterables with a known length such as ranges and slices.
+///
 /// The random number generated can be seeded with the `RAND_SEED`
 /// global context variable.
 ///
 /// ```jinja
 /// {{ [1, 2, 3, 4]|random }}
+/// {{ range(1, 7)|random }}
 /// ```
 #[cfg(feature = "rand")]
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 pub fn random(state: &mut minijinja::State, seq: &Value) -> Result<Value, Error> {
     use minijinja::value::ValueKind;
 
-    if matches!(seq.kind(), ValueKind::Seq | ValueKind::String) {
+    let supported = match seq.kind() {
+        ValueKind::Seq | ValueKind::String => true,
+        // ranges and slices are lazy but know their length
+        ValueKind::Iterable => seq.len().is_some(),
+        _ => false,
+    };
+
+    if supported {
         let len = seq.len().unwrap_or(0);
         let idx = crate::rand::XorShiftRng::for_state(state).next_usize(len);
         let selected = seq.get_item_by_index(idx)?;
