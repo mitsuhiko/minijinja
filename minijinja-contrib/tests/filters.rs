@@ -108,9 +108,19 @@ fn test_random() {
     // the first draw of this seed is u64::MAX, which must still pick an item
     insta::assert_snapshot!(render!(in env, r"{% set RAND_SEED = 7650297886450228676 %}{{ [1, 2, 3, 4]|random }}"), @"4");
 
+    // ranges and slices are lazy iterables
+    insta::assert_snapshot!(render!(in env, r"{% set RAND_SEED = 7650297886450228676 %}{{ range(1, 7)|random }}"), @"6");
+    insta::assert_snapshot!(render!(in env, r"{% set RAND_SEED = 7650297886450228676 %}{{ [1, 2, 3, 4][:2]|random }}"), @"2");
+    insta::assert_snapshot!(render!(in env, r"{% set RAND_SEED = 7650297886450228676 %}{{ [1, 2, 3, 4][::-1]|random }}"), @"1");
+    insta::assert_snapshot!(render!(in env, r"{{ [1, 2][5:]|random is undefined }}"), @"True");
+
     let mut state = env.empty_state();
     let result = random(&mut state, &Value::from_safe_string("HelloWorld".into())).unwrap();
     assert!(result.is_safe());
+
+    // iterables without a known length still fail, like generators in Jinja2
+    let unsized_iter = Value::make_iterable(|| (0..10).filter(|x| x % 2 == 0));
+    assert!(random(&mut state, &unsized_iter).is_err());
 }
 
 #[test]
