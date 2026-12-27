@@ -2854,7 +2854,7 @@ func (s *State) evalBinOp(op *parser.BinOp) (value.Value, error) {
 	case parser.BinOpIn:
 		contains, err := s.contains(right, left)
 		if err != nil {
-			return value.Undefined(), err
+			return value.Undefined(), wrapEvalError(err, op.Span())
 		}
 		return value.FromBool(contains), nil
 	default:
@@ -2949,7 +2949,7 @@ func (s *State) evalCompareOp(op parser.CompareOpKind, left, right value.Value, 
 	case parser.CompareOpIn, parser.CompareOpNotIn:
 		contains, err := s.contains(right, left)
 		if err != nil {
-			return false, err
+			return false, wrapEvalError(err, span)
 		}
 		if op == parser.CompareOpNotIn {
 			return !contains, nil

@@ -337,7 +337,14 @@ func (t *Tracker) Items(v value.Value) ([]value.Value, error) {
 //
 // Strings cost their byte length, sequences and iterables [ItemCost] per item
 // visited.  Host iterables are iterated lazily.
+//
+// Like in Rust it fails for values that cannot contain others, such as numbers
+// and none.  Undefined contains nothing.
 func (t *Tracker) Contains(container, item value.Value) (bool, error) {
+	switch container.Kind() {
+	case value.KindBool, value.KindNumber, value.KindNone:
+		return false, mjerrors.NewError(mjerrors.ErrInvalidOperation, "cannot perform a containment check on this value")
+	}
 	if t == nil {
 		return container.Contains(item), nil
 	}

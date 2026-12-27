@@ -1517,6 +1517,99 @@ func TestSliceRejectsKeywordArguments(t *testing.T) {
 	}
 }
 
+func TestNotIterableInFiltersAndIn(t *testing.T) {
+	env := NewEnvironment()
+	const list = "cannot convert value to list"
+	const contains = "cannot perform a containment check on this value"
+
+	tests := []struct {
+		expr    string
+		message string
+	}{
+		{`value|map("string")`, "number is not iterable"},
+		{`value|map(attribute="x")`, "number is not iterable"},
+		{`value|select`, "number is not iterable"},
+		{`value|reject("odd")`, "number is not iterable"},
+		{`value|selectattr("x")`, "number is not iterable"},
+		{`value|rejectattr("x")`, "number is not iterable"},
+		{`value|unique`, "number is not iterable"},
+		{`value|groupby("x")`, "number is not iterable"},
+		{`value|sum`, "number is not iterable"},
+		{`value|batch(2)`, "number is not iterable"},
+		{`value|slice(2)`, "number is not iterable"},
+		{`true|select`, "bool is not iterable"},
+		{`value|list`, list},
+		{`value|sort`, list},
+		{`value|min`, list},
+		{`value|max`, list},
+		{`value|join(",")`, "cannot join value of type number"},
+		{`value|zip([1])`, "zip filter argument must be iterable, got number"},
+		{`[1]|zip(value)`, "zip filter argument must be iterable, got number"},
+		{`1 in value`, contains},
+		{`1 not in value`, contains},
+		{`1 in true`, contains},
+		{`1 in none`, contains},
+		{`1 is in value`, contains},
+		{`[1]|select("in", value)`, contains},
+	}
+
+	for _, test := range tests {
+		tmpl, err := env.TemplateFromString("{{ " + test.expr + " }}")
+		if err != nil {
+			t.Fatalf("parse error for %q: %v", test.expr, err)
+		}
+		result, err := tmpl.Render(map[string]any{"value": 42})
+		if err == nil {
+			t.Errorf("%q: expected an error, got %q", test.expr, result)
+		} else if !strings.Contains(err.Error(), test.message) {
+			t.Errorf("%q: expected %q, got %v", test.expr, test.message, err)
+		}
+	}
+
+	// undefined, none and empty values still have no items.
+	tmpl, err := env.TemplateFromString(
+		`{{ missing|list }}{{ none|chain(missing)|list }}{{ none|zip([1])|list }}|{{ [none|min, []|max] }}|{{ 1 in missing }}{{ 1 in [] }}`,
+	)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	result, err := tmpl.Render(nil)
+	if err != nil {
+		t.Fatalf("render error: %v", err)
+	}
+	if want := `[][][]|[undefined, undefined]|FalseFalse`; result != want {
+		t.Errorf("expected %q, got %q", want, result)
+	}
+
+	// Rust chains are lazy and only fail when they reach the bad value.
+	tmpl, err = env.TemplateFromString("{{ [1]|chain(42)|first }}|{{ obj|list }}|{{ obj|map('upper')|list }}")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	result, err = tmpl.Render(map[string]any{"obj": attrOnlyMap{}})
+	if err != nil {
+		t.Fatalf("render error: %v", err)
+	}
+	if want := "1|[]|[]"; result != want {
+		t.Errorf("expected %q, got %q", want, result)
+	}
+
+	tmpl, err = env.TemplateFromString("\n{{ 1 in 42 }}")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	_, err = tmpl.Render(nil)
+	if err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Errorf("expected an error with a line number, got %v", err)
+	}
+}
+
+// attrOnlyMap is a map object that does not support iteration.
+type attrOnlyMap struct{}
+
+func (attrOnlyMap) GetAttr(string) value.Value   { return value.Undefined() }
+func (attrOnlyMap) ObjectRepr() value.ObjectRepr { return value.ObjectReprMap }
+
 func TestUndefinedIsASequence(t *testing.T) {
 	tmpl, err := NewEnvironment().TemplateFromString(
 		"{{ missing is iterable }}|{{ missing is sequence }}",

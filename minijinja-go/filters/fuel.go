@@ -1,8 +1,10 @@
 package filters
 
 import (
+	"fmt"
 	"strings"
 
+	mjerrors "github.com/mitsuhiko/minijinja/minijinja-go/v3/internal/errors"
 	"github.com/mitsuhiko/minijinja/minijinja-go/v3/internal/fuel"
 	"github.com/mitsuhiko/minijinja/minijinja-go/v3/value"
 )
@@ -22,16 +24,40 @@ func fuelOf(state State) *fuel.Tracker {
 
 // fuelItems returns the items a filter iterates over. Like Value::try_iter in
 // Rust, none and undefined are treated as empty sequences, so `none|sort` gives
-// `[]` and `none|join` gives an empty string. It returns nil for other values
+// `[]` and `none|join` gives an empty string, and it fails for other values
 // that cannot be iterated.
 //
 // Every item is charged and host objects stop iterating once the fuel runs
 // out.
 func fuelItems(state State, val value.Value) ([]value.Value, error) {
+	return fuelItemsOr(state, val, fmt.Sprintf("%s is not iterable", val.Kind()))
+}
+
+// fuelListItems is like fuelItems for the filters that need a list, which
+// report a value that cannot be iterated like Rust does.
+func fuelListItems(state State, val value.Value) ([]value.Value, error) {
+	return fuelItemsOr(state, val, "cannot convert value to list")
+}
+
+// fuelItemsOr is like fuelItems, but fails with the given message if the value
+// cannot be iterated.
+func fuelItemsOr(state State, val value.Value, message string) ([]value.Value, error) {
 	if val.IsNone() || val.IsUndefined() {
 		return []value.Value{}, nil
 	}
-	return fuelOf(state).Items(val)
+	items, err := fuelOf(state).Items(val)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		// Like in Rust, a map or sequence object that does not support
+		// iteration has no items.
+		if obj, ok := val.AsObject(); ok && value.GetObjectRepr(obj) != value.ObjectReprPlain {
+			return []value.Value{}, nil
+		}
+		return nil, mjerrors.NewError(mjerrors.ErrInvalidOperation, message)
+	}
+	return items, nil
 }
 
 // tryFuelItems is like fuelItems, but like UndefinedBehavior::try_iter in
