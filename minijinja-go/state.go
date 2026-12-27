@@ -2687,6 +2687,12 @@ func (s *State) evalUnaryOp(op *parser.UnaryOp) (value.Value, error) {
 			return value.Undefined(), wrapEvalError(err, op.Span())
 		}
 		return rv, nil
+	case parser.UnaryPos:
+		rv, err := val.Pos()
+		if err != nil {
+			return value.Undefined(), wrapEvalError(err, op.Span())
+		}
+		return rv, nil
 	default:
 		return value.Undefined(), NewError(ErrInvalidOperation, "unknown unary operator").WithSpan(op.Span())
 	}

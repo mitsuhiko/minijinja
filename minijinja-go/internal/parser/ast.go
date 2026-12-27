@@ -296,6 +296,7 @@ type UnaryOpKind int
 const (
 	UnaryNot UnaryOpKind = iota
 	UnaryNeg
+	UnaryPos
 )
 
 func (k UnaryOpKind) String() string {
@@ -304,6 +305,8 @@ func (k UnaryOpKind) String() string {
 		return "Not"
 	case UnaryNeg:
 		return "Neg"
+	case UnaryPos:
+		return "Pos"
 	}
 	return "?"
 }

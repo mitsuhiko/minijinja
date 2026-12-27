@@ -1,0 +1,13 @@
+{
+  "a": 3,
+  "d": {"x": 5}
+}
+---
+literals: {{ +1 }} {{ +1.5 }} {{ [+1, -1] }}
+variables: {{ +a }} {{ +d.x }} {{ [+a, -a] }}
+nested: {{ +-a }} {{ -+a }} {{ + +a }}
+with-operators: {{ 1 + +a }} {{ 1 - +a }} {{ +a ** 2 }} {{ 2 ** +a }}
+bools: {{ +true }} {{ +false }}
+filter: {{ +a|string ~ "!" }}
+tests: {{ +a is odd }} {{ a is defined + 1 }} {{ a is odd + 1 }}
+if: {% if +a > 0 %}positive{% endif %}

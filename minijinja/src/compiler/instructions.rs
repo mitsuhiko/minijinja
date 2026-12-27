@@ -114,6 +114,9 @@ pub enum Instruction<'source> {
     /// Negates the value.
     Neg,
 
+    /// Unary plus: converts the value to a number without changing it.
+    Pos,
+
     /// `=` operator
     Eq,
 

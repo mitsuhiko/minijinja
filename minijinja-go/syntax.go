@@ -112,8 +112,10 @@ objects such as strings and numbers. The following literals exist:
 
 MiniJinja allows you to calculate with values. The following operators are supported:
 
-  - +: Adds two numbers up. {{ 1 + 1 }} is 2.
-  - -: Subtract the second number from the first one. {{ 3 - 2 }} is 1.
+  - +: Adds two numbers up. {{ 1 + 1 }} is 2. In front of a number, as in
+    {{ +1 }}, it leaves the number as it is.
+  - -: Subtract the second number from the first one. {{ 3 - 2 }} is 1. In front
+    of a number it negates it.
   - /: Divide two numbers. {{ 1 / 2 }} is 0.5.
   - //: Integer divide two numbers. {{ 5 // 3 }} is 1.
   - %: Calculate the remainder of an integer division. {{ 11 % 7 }} is 4.

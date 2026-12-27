@@ -545,14 +545,16 @@ func (p *Parser) parseUnary() (Expr, *Error) {
 	return p.parseFilterExpr(expr)
 }
 
-// parseUnaryOnly parses a primary expression with optional negation.
+// parseUnaryOnly parses a primary expression with an optional sign.
 //
-// Like in Jinja2 the negation applies to the operand including its postfix
+// Like in Jinja2 the sign applies to the operand including its postfix
 // operators, so `-foo.bar` is `-(foo.bar)`.  Filters and tests are not part
-// of the operand and apply to the negated value.
+// of the operand and apply to the signed value.
 func (p *Parser) parseUnaryOnly() (Expr, *Error) {
 	span := p.currentSpan()
-	if p.skip(lexer.TokenMinus) {
+	negate := p.matches(lexer.TokenMinus)
+	if negate || p.matches(lexer.TokenPlus) {
+		p.advance()
 		operandSpan := p.currentSpan()
 		expr, err := p.parseUnaryOnly()
 		if err != nil {
@@ -562,7 +564,11 @@ func (p *Parser) parseUnaryOnly() (Expr, *Error) {
 		if err != nil {
 			return nil, err
 		}
-		return &UnaryOp{Op: UnaryNeg, Expr: expr, span: p.expandSpan(span)}, nil
+		op := UnaryPos
+		if negate {
+			op = UnaryNeg
+		}
+		return &UnaryOp{Op: op, Expr: expr, span: p.expandSpan(span)}, nil
 	}
 	return p.parsePrimary()
 }
@@ -680,7 +686,7 @@ func (p *Parser) parseFilterExpr(expr Expr) (Expr, *Error) {
 					return nil, err
 				}
 			} else if p.matchesAny(lexer.TokenIdent, lexer.TokenString, lexer.TokenInteger,
-				lexer.TokenInt128, lexer.TokenFloat, lexer.TokenPlus, lexer.TokenMinus,
+				lexer.TokenInt128, lexer.TokenFloat, lexer.TokenMinus,
 				lexer.TokenBracketOpen, lexer.TokenBraceOpen) &&
 				!p.matchesAnyKeyword("and", "or", "else", "is") {
 				argSpan := p.currentSpan()

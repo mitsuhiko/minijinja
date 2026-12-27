@@ -1,0 +1,17 @@
+---
+source: minijinja/tests/test_templates.rs
+description: "literals: {{ +1 }} {{ +1.5 }} {{ [+1, -1] }}\nvariables: {{ +a }} {{ +d.x }} {{ [+a, -a] }}\nnested: {{ +-a }} {{ -+a }} {{ + +a }}\nwith-operators: {{ 1 + +a }} {{ 1 - +a }} {{ +a ** 2 }} {{ 2 ** +a }}\nbools: {{ +true }} {{ +false }}\nfilter: {{ +a|string ~ \"!\" }}\ntests: {{ +a is odd }} {{ a is defined + 1 }} {{ a is odd + 1 }}\nif: {% if +a > 0 %}positive{% endif %}"
+info:
+  a: 3
+  d:
+    x: 5
+input_file: minijinja/tests/inputs/unary_plus.txt
+---
+literals: 1 1.5 [1, -1]
+variables: 3 5 [3, -3]
+nested: -3 -3 3
+with-operators: 4 -2 9 8
+bools: 1 0
+filter: 3!
+tests: True 2 2
+if: positive
