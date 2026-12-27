@@ -9,7 +9,7 @@ use crate::compiler::instructions::{
 };
 use crate::compiler::tokens::Span;
 use crate::output::CaptureMode;
-use crate::value::ops::neg;
+use crate::value::ops::{neg, pos};
 use crate::value::{Kwargs, UndefinedOrigin, UndefinedType, Value, ValueMap, ValueRepr};
 
 #[cfg(test)]
@@ -777,6 +777,16 @@ impl<'source> CodeGenerator<'source> {
                         }
                         self.compile_expr(&c.expr);
                         self.add_with_span(Instruction::Neg, c.span());
+                    }
+                    ast::UnaryOpKind::Pos => {
+                        if let ast::Expr::Const(ref c) = c.expr {
+                            if let Ok(value) = pos(&c.value) {
+                                self.add(Instruction::LoadConst(value));
+                                return;
+                            }
+                        }
+                        self.compile_expr(&c.expr);
+                        self.add_with_span(Instruction::Pos, c.span());
                     }
                 }
             }

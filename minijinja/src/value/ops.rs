@@ -806,6 +806,21 @@ pub fn neg(val: &Value) -> Result<Value, Error> {
     }
 }
 
+/// Implements an unary `pos` operation on value.
+///
+/// Like in Python, numbers are returned unchanged and booleans become integers.
+pub fn pos(val: &Value) -> Result<Value, Error> {
+    match val.0 {
+        ValueRepr::Bool(x) => Ok(Value::from(x as i64)),
+        _ if val.kind() == ValueKind::Number => Ok(val.clone()),
+        _ => Err(Error::new(
+            ErrorKind::InvalidOperation,
+            format!("cannot apply unary plus to {}", val.kind()),
+        )
+        .with_undefined_origin(val)),
+    }
+}
+
 /// Attempts a string concatenation.
 ///
 /// This does not escape anything.  The result is only safe if both sides are

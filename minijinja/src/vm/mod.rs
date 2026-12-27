@@ -760,6 +760,10 @@ impl<'env> Executor<'env> {
                     a = stack.pop();
                     stack.push(ctx_ok!(ops::neg(&a)));
                 }
+                Instruction::Pos => {
+                    a = stack.pop();
+                    stack.push(ctx_ok!(ops::pos(&a)));
+                }
                 Instruction::PushWith => {
                     ctx_ok!(state.ctx.push_frame(Frame::default()));
                 }

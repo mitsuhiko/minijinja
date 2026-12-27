@@ -36,6 +36,7 @@ All notable changes to MiniJinja are documented here.
 * Fixed later assignments in a `with` block seeing the values of earlier ones from the same tag, such as `a` in `{% with a=1, b=a %}`.  Like in Jinja2, all values are now evaluated against the outer scope, so `b` is the outer `a`, in Rust and Go, and `undeclared_variables` reports `a` for such a template.
 * Improved the performance of the `sort`, `dictsort`, `groupby`, `min` and `max` filters when comparing strings case-insensitively.  The comparison no longer allocates lowercased copies of both strings for every comparison, which made sorting a list of strings several times slower.  In Go, this applies to `sort`, `dictsort` and `groupby`.
 * Improved the performance of comparing values of different types in Rust, such as a string with `none` or a list with a string, which `==`, `<`, `in` and the `sort` filter do.  Such comparisons no longer build and discard an error internally, which made an `in` test against a long list of strings about three times slower.
+* Added support for the unary plus for Jinja2 compatibility, so `{{ +1 }}` and `{{ [+x, -x] }}` no longer fail with "unexpected `+`".  Like in Python, it leaves numbers unchanged, turns booleans into integers and fails for other values.  A plus after a test without arguments now adds to its result as in Jinja2, so `x is defined + 1` is `2`; it failed with the same error before.  This applies to Rust and Go, where `Value` gained a `Pos` method.
 
 ## 3.1.0
 

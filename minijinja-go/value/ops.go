@@ -37,6 +37,20 @@ func (v Value) Neg() (Value, error) {
 	}
 }
 
+// Pos implements the unary plus.
+//
+// Like in Python, numbers are returned unchanged and booleans become integers.
+func (v Value) Pos() (Value, error) {
+	switch d := v.data.(type) {
+	case int64, bigIntValue, float64:
+		return v, nil
+	case bool:
+		return FromInt(boolToInt(d)), nil
+	default:
+		return Undefined(), fmt.Errorf("cannot apply unary plus to %s", v.Kind())
+	}
+}
+
 // compareBigNumbers compares two numbers if at least one of them is a big
 // integer.  float64 can't represent big integers exactly, so integers are
 // compared as big integers and floats as big floats.  The second return value

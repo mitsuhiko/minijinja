@@ -222,6 +222,7 @@ impl Expr<'_> {
             Expr::UnaryOp(c) => match c.op {
                 UnaryOpKind::Not => c.expr.as_const().map(|value| Value::from(!value.is_true())),
                 UnaryOpKind::Neg => c.expr.as_const().and_then(|v| ops::neg(&v).ok()),
+                UnaryOpKind::Pos => c.expr.as_const().and_then(|v| ops::pos(&v).ok()),
             },
             Expr::BinOp(c) => {
                 let (Some(left), Some(right)) = (c.left.as_const(), c.right.as_const()) else {
@@ -506,6 +507,7 @@ pub struct Slice<'a> {
 pub enum UnaryOpKind {
     Not,
     Neg,
+    Pos,
 }
 
 /// An unary operator expression.
