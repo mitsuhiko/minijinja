@@ -517,3 +517,12 @@ fn test_conversions() {
     }
     ");
 }
+
+#[test]
+fn test_macro_closure_slice() {
+    // a variable that the macro only reads in a slice must be captured
+    let rv = render!(
+        "{% for v in [[1, 2, 3]] %}{% macro m() %}{{ v[1:] }}{% endmacro %}{{ m() }}{% endfor %}"
+    );
+    assert_eq!(rv, "[2, 3]");
+}
