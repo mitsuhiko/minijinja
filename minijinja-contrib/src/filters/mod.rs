@@ -535,6 +535,8 @@ pub fn striptags(s: String) -> String {
     let mut rv = String::new();
     let mut entity_buffer = String::new();
     let mut state = State::Text;
+    let mut tag_start = 0;
+    let mut literal_tail = false;
 
     macro_rules! push_char {
         ($c:expr) => {
@@ -548,9 +550,36 @@ pub fn striptags(s: String) -> String {
         };
     }
 
-    for c in s.chars().map(Some).chain(Some(None)) {
+    let mut chars = s.char_indices();
+    loop {
+        let (index, c) = match chars.next() {
+            Some((index, c)) => (index, Some(c)),
+            None => (s.len(), None),
+        };
+        // Like Jinja2, keep a trailing "<" and the text after it when no ">"
+        // closes it, for example in "a < b".
+        if c.is_none()
+            && !literal_tail
+            && matches!(
+                state,
+                State::TagStart | State::Tag | State::CommentStart1 | State::CommentStart2
+            )
+        {
+            literal_tail = true;
+            rv.push('<');
+            chars = s[tag_start + 1..].char_indices();
+            state = State::Text;
+            continue;
+        }
         state = match (c, state) {
-            (Some('<'), State::Text) => State::TagStart,
+            (Some('<'), State::Text) if literal_tail => {
+                rv.push('<');
+                State::Text
+            }
+            (Some('<'), State::Text) => {
+                tag_start = index;
+                State::TagStart
+            }
             (Some('>'), State::Tag | State::TagStart) => State::Text,
             (Some('!'), State::TagStart) => State::CommentStart1,
             (Some('-'), State::CommentStart1) => State::CommentStart2,
@@ -585,8 +614,12 @@ pub fn striptags(s: String) -> String {
                         }
                     }
 
-                    if cc == '<' {
+                    if cc == '<' && literal_tail {
+                        rv.push('<');
+                        State::Text
+                    } else if cc == '<' {
                         // go through TagStart so `<!--` is still detected
+                        tag_start = index;
                         State::TagStart
                     } else if cc == '&' {
                         entity_buffer.clear();
@@ -609,6 +642,9 @@ pub fn striptags(s: String) -> String {
                 State::Text
             }
             (_, state) => state,
+        };
+        if c.is_none() {
+            break;
         }
     }
 
