@@ -811,6 +811,26 @@ fn test_with_undeclared_variables() {
 }
 
 #[test]
+fn test_undeclared_variables_slice() {
+    let env = Environment::new();
+    for (source, nested, expected) in [
+        ("{{ v[1:3] }}", false, &["v"][..]),
+        ("{{ v[:2] }}", false, &["v"][..]),
+        ("{{ v[::2] }}", false, &["v"][..]),
+        ("{{ v[a:b] }}", false, &["v", "a", "b"][..]),
+        ("{{ v.items[1:] }}", false, &["v"][..]),
+        ("{{ v.items[1:] }}", true, &["v.items"][..]),
+    ] {
+        let t = env.template_from_str(source).unwrap();
+        assert_eq!(
+            t.undeclared_variables(nested),
+            expected.iter().map(|x| x.to_string()).collect(),
+            "{source} (nested: {nested})"
+        );
+    }
+}
+
+#[test]
 fn test_block_fragments() {
     let mut env = Environment::new();
     env.add_template(
