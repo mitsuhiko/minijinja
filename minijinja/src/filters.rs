@@ -2511,7 +2511,7 @@ mod builtins {
         #[derive(Debug)]
         pub struct GroupTuple {
             grouper: Value,
-            list: Vec<Value>,
+            list: Value,
         }
 
         impl Object for GroupTuple {
@@ -2522,12 +2522,7 @@ mod builtins {
             fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
                 match (key.as_usize(), key.as_str()) {
                     (Some(0), None) | (None, Some("grouper")) => Some(self.grouper.clone()),
-                    (Some(1), None) | (None, Some("list")) => {
-                        Some(Value::make_object_iterable(self.clone(), |this| {
-                            Box::new(this.list.iter().cloned())
-                                as Box<dyn Iterator<Item = _> + Send + Sync>
-                        }))
-                    }
+                    (Some(1), None) | (None, Some("list")) => Some(self.list.clone()),
                     _ => None,
                 }
             }
@@ -2560,7 +2555,7 @@ mod builtins {
                 if let Some(current) = grouper.replace(group_by) {
                     rv.push(Value::from_object(GroupTuple {
                         grouper: current,
-                        list: std::mem::take(&mut list),
+                        list: Value::from(std::mem::take(&mut list)),
                     }));
                 }
             }
@@ -2570,7 +2565,7 @@ mod builtins {
         if !list.is_empty() {
             rv.push(Value::from_object(GroupTuple {
                 grouper: grouper.unwrap(),
-                list,
+                list: Value::from(list),
             }));
         }
 
