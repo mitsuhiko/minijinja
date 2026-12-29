@@ -435,6 +435,19 @@ fn test_groupby_ties_use_first_key() {
 }
 
 #[test]
+fn test_groupby_member_lists() {
+    let env = Environment::new();
+    let tmpl = env
+        .template_from_str(
+            "{% for group in [{'city': 'NY'}, {'city': 'SF'}, {'city': 'NY'}]|groupby('city') %}\
+             {% set city, members = group %}\
+             {{ city }}: {{ members is sequence }}, {{ members is sameas(group.list) }};{% endfor %}",
+        )
+        .unwrap();
+    assert_eq!(tmpl.render(()).unwrap(), "NY: True, True;SF: True, True;");
+}
+
+#[test]
 fn test_chain_lists() {
     let env = Environment::new();
     let tmpl = env
