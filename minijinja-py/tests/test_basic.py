@@ -218,6 +218,52 @@ def test_loader():
     assert called == ["index.html", "other.html", "index.html"]
 
 
+def test_loader_clear():
+    import gc
+    import weakref
+
+    called = []
+
+    def my_loader(name):
+        called.append(name)
+        return "Hello from " + name
+
+    ref = weakref.ref(my_loader)
+    env = Environment(loader=my_loader)
+    env.add_template("static.html", "Static")
+    assert env.render_template("a.html") == "Hello from a.html"
+    assert called == ["a.html"]
+
+    env.loader = None
+    del my_loader
+    gc.collect()
+
+    assert env.loader is None
+    assert ref() is None
+    assert env.render_template("static.html") == "Static"
+    with pytest.raises(TemplateError):
+        env.render_template("b.html")
+    assert called == ["a.html"]
+
+    env.reload()
+    assert env.render_template("static.html") == "Static"
+
+
+def test_loader_clear_reentrant_finalizer():
+    finalized = []
+
+    class Loader:
+        def __call__(self, name):
+            return "Hello from " + name
+
+        def __del__(self):
+            finalized.append(env.loader)
+
+    env = Environment(loader=Loader())
+    env.loader = None
+    assert finalized == [None]
+
+
 def test_loader_reload():
     called = []
 

@@ -491,24 +491,33 @@ impl Environment {
                 Some(callback.clone().unbind())
             }
         };
-        let mut inner = self.lock(py);
-        inner.loader = callback.as_ref().map(|x| x.clone_ref(py));
+        let old_loader = {
+            let mut inner = self.lock(py);
+            let old_loader = std::mem::replace(
+                &mut inner.loader,
+                callback.as_ref().map(|x| x.clone_ref(py)),
+            );
 
-        if let Some(callback) = callback {
-            inner.env_mut().set_loader(move |name| {
-                with_py(|py| {
-                    let callback = callback.bind(py);
-                    let rv = callback
-                        .call1(PyTuple::new(py, [name]).unwrap())
-                        .map_err(to_minijinja_error)?;
-                    if rv.is_none() {
-                        Ok(None)
-                    } else {
-                        Ok(Some(rv.to_string()))
-                    }
-                })
-            })
-        }
+            match callback {
+                Some(callback) => inner.env_mut().set_loader(move |name| {
+                    with_py(|py| {
+                        let callback = callback.bind(py);
+                        let rv = callback
+                            .call1(PyTuple::new(py, [name]).unwrap())
+                            .map_err(to_minijinja_error)?;
+                        if rv.is_none() {
+                            Ok(None)
+                        } else {
+                            Ok(Some(rv.to_string()))
+                        }
+                    })
+                }),
+                None => inner.env_mut().set_loader(|_| Ok(None::<String>)),
+            }
+
+            old_loader
+        };
+        drop(old_loader);
 
         Ok(())
     }
