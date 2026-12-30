@@ -351,8 +351,8 @@ impl<'template, 'env> State<'template, 'env> {
     pub fn exports(&self) -> Vec<&str> {
         self.ctx
             .exports()
-            .keys()
-            .copied()
+            .iter()
+            .map(|(name, _)| name)
             .filter(|name| !name.starts_with('_'))
             .collect()
     }

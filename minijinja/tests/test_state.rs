@@ -294,3 +294,20 @@ fn test_known_variables() {
     #[cfg(not(feature = "builtins"))]
     assert_eq!(vars, vec!["foo"]);
 }
+
+#[test]
+fn test_known_variables_in_loop() {
+    let mut env = Environment::new();
+    env.add_function("known", |state: &State| -> String {
+        let mut vars = state.known_variables();
+        vars.retain(|x| x.starts_with("var_"));
+        vars.join(",")
+    });
+    let rv = env
+        .render_str(
+            "{% for var_x in [1, 2] %}{% if loop.first %}{% set var_y = 1 %}{% endif %}[{{ known() }}]{% endfor %}",
+            (),
+        )
+        .unwrap();
+    assert_eq!(rv, "[var_x,var_y][var_x]");
+}
