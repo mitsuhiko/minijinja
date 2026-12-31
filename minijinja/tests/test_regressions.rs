@@ -352,3 +352,68 @@ fn test_do_accepts_any_expression() {
     assert_eq!(rendered, "after");
     assert_eq!(calls.lock().unwrap().as_slice(), ["some_call"]);
 }
+
+#[test]
+fn test_deeply_nested_expressions_return_syntax_error() {
+    let cases = [
+        ("unary minus", format!("{{{{ {}1 }}}}", "-".repeat(100_000))),
+        ("unary not", format!("{{{{ {}1 }}}}", "not ".repeat(5_000))),
+        (
+            "binop chain",
+            format!("{{{{ {}1 }}}}", "1 + ".repeat(50_000)),
+        ),
+        ("attr chain", format!("{{{{ x{} }}}}", ".a".repeat(50_000))),
+        ("index chain", format!("{{{{ x{} }}}}", "[0]".repeat(5_000))),
+        ("call chain", format!("{{{{ f{} }}}}", "()".repeat(5_000))),
+        ("filter chain", format!("{{{{ x{} }}}}", "|f".repeat(5_000))),
+        (
+            "test chain",
+            format!("{{{{ x{} }}}}", " is odd".repeat(5_000)),
+        ),
+        (
+            "filter block chain",
+            format!("{{% filter f{} %}}{{% endfilter %}}", "|f".repeat(5_000)),
+        ),
+        (
+            "ifexpr else chain",
+            format!("{{{{ {}0 }}}}", "1 if a else ".repeat(5_000)),
+        ),
+        (
+            "elif chain",
+            format!(
+                "{{% if a %}}1{}{{% endif %}}",
+                "{% elif a %}1".repeat(5_000)
+            ),
+        ),
+        (
+            "paren assign target",
+            format!(
+                "{{% set {}a{} = 1 %}}",
+                "(".repeat(5_000),
+                ")".repeat(5_000)
+            ),
+        ),
+        (
+            "dotted assign target",
+            format!("{{% set a{} = 1 %}}", ".b".repeat(5_000)),
+        ),
+    ];
+
+    for (name, source) in cases {
+        let mut env = Environment::new();
+        let err = env
+            .add_template_owned("test", source)
+            .expect_err(&format!("{name} should fail with recursion error"));
+        assert_eq!(
+            err.kind(),
+            minijinja::ErrorKind::SyntaxError,
+            "case {name}: {err:?}"
+        );
+        assert_eq!(
+            err.detail(),
+            Some("template exceeds maximum recursion limits"),
+            "case {name}: {err:?}"
+        );
+        assert_eq!(err.line(), Some(1), "case {name}: {err:?}");
+    }
+}

@@ -190,11 +190,13 @@ macro_rules! binop {
         fn $func(&mut self) -> Result<ast::Expr<'a>, Error> {
             let span = self.stream.current_span();
             let mut left = ok!(self.$next());
+            let base_depth = self.depth;
             loop {
                 let op = match ok!(self.stream.current()) {
                     $($tok)*
                     _ => break,
                 };
+                check_recursion_depth!(self);
                 ok!(self.stream.next());
                 let right = ok!(self.$next());
                 left = ast::Expr::BinOp(Spanned::new(
@@ -202,6 +204,7 @@ macro_rules! binop {
                     self.stream.expand_span(span),
                 ));
             }
+            self.depth = base_depth;
             Ok(left)
         }
     };
@@ -219,7 +222,7 @@ macro_rules! unaryop {
             Ok(ast::Expr::UnaryOp(Spanned::new(
                 ast::UnaryOp {
                     op,
-                    expr: ok!(self.$func()),
+                    expr: ok!(with_recursion_guard!(self, self.$func())),
                 },
                 self.stream.expand_span(span),
             )))
@@ -227,14 +230,20 @@ macro_rules! unaryop {
     };
 }
 
-macro_rules! with_recursion_guard {
-    ($parser:expr, $expr:expr) => {{
+macro_rules! check_recursion_depth {
+    ($parser:expr) => {{
         $parser.depth += 1;
         if $parser.depth > MAX_RECURSION {
             return Err(syntax_error(Cow::Borrowed(
                 "template exceeds maximum recursion limits",
             )));
         }
+    }};
+}
+
+macro_rules! with_recursion_guard {
+    ($parser:expr, $expr:expr) => {{
+        check_recursion_depth!($parser);
         let rv = $expr;
         $parser.depth -= 1;
         rv
@@ -301,11 +310,13 @@ impl<'a> Parser<'a> {
     fn parse_ifexpr(&mut self) -> Result<ast::Expr<'a>, Error> {
         let mut span = self.stream.last_span();
         let mut expr = ok!(self.parse_or());
+        let base_depth = self.depth;
         loop {
             if skip_token!(self, Token::Ident("if")) {
+                check_recursion_depth!(self);
                 let expr2 = ok!(self.parse_or());
                 let expr3 = if skip_token!(self, Token::Ident("else")) {
-                    Some(ok!(self.parse_ifexpr()))
+                    Some(ok!(with_recursion_guard!(self, self.parse_ifexpr())))
                 } else {
                     None
                 };
@@ -322,6 +333,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        self.depth = base_depth;
         Ok(expr)
     }
 
@@ -433,7 +445,7 @@ impl<'a> Parser<'a> {
         }
         ok!(self.stream.next());
         let operand_span = self.stream.current_span();
-        let operand = ok!(self.parse_unary_only());
+        let operand = ok!(with_recursion_guard!(self, self.parse_unary_only()));
         let operand = ok!(self.parse_postfix(operand, operand_span));
         Ok(ast::Expr::UnaryOp(Spanned::new(
             ast::UnaryOp {
@@ -457,10 +469,12 @@ impl<'a> Parser<'a> {
         mut span: Span,
     ) -> Result<ast::Expr<'a>, Error> {
         let mut expr = expr;
+        let base_depth = self.depth;
         loop {
             let next_span = self.stream.current_span();
             match ok!(self.stream.current()) {
                 Some((Token::Dot, _)) => {
+                    check_recursion_depth!(self);
                     ok!(self.stream.next());
                     match ok!(self.stream.next()) {
                         Some((Token::Ident(name), _)) => {
@@ -492,6 +506,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 Some((Token::BracketOpen, _)) => {
+                    check_recursion_depth!(self);
                     ok!(self.stream.next());
 
                     let mut start = None;
@@ -538,6 +553,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 Some((Token::ParenOpen, _)) => {
+                    check_recursion_depth!(self);
                     let args = ok!(self.parse_args());
                     expr = ast::Expr::Call(Spanned::new(
                         ast::Call { expr, args },
@@ -548,6 +564,7 @@ impl<'a> Parser<'a> {
             }
             span = next_span;
         }
+        self.depth = base_depth;
         Ok(expr)
     }
 
@@ -575,9 +592,11 @@ impl<'a> Parser<'a> {
 
     fn parse_filter_expr(&mut self, expr: ast::Expr<'a>) -> Result<ast::Expr<'a>, Error> {
         let mut expr = expr;
+        let base_depth = self.depth;
         loop {
             match ok!(self.stream.current()) {
                 Some((Token::Pipe, _)) => {
+                    check_recursion_depth!(self);
                     ok!(self.stream.next());
                     let (name, span) = ok!(self.parse_filter_test_name());
                     let args = if matches_token!(self, Token::ParenOpen) {
@@ -595,6 +614,7 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 Some((Token::Ident("is"), _)) => {
+                    check_recursion_depth!(self);
                     ok!(self.stream.next());
                     let negated = skip_token!(self, Token::Ident("not"));
                     let (name, span) = ok!(self.parse_filter_test_name());
@@ -643,6 +663,7 @@ impl<'a> Parser<'a> {
                 _ => break,
             }
         }
+        self.depth = base_depth;
         Ok(expr)
     }
 
@@ -920,7 +941,9 @@ impl<'a> Parser<'a> {
         }
         let mut rv = ast::Expr::Var(ast::Spanned::new(ast::Var { id }, span));
         if dotted {
+            let base_depth = self.depth;
             while skip_token!(self, Token::Dot) {
+                check_recursion_depth!(self);
                 let (attr, span) = expect_token!(self, Token::Ident(name) => name, "identifier");
                 rv = ast::Expr::GetAttr(ast::Spanned::new(
                     ast::GetAttr {
@@ -930,6 +953,7 @@ impl<'a> Parser<'a> {
                     span,
                 ));
             }
+            self.depth = base_depth;
         }
         Ok(rv)
     }
@@ -950,7 +974,7 @@ impl<'a> Parser<'a> {
                 break;
             }
             items.push(if skip_token!(self, Token::ParenOpen) {
-                let rv = ok!(self.parse_assignment(dotted));
+                let rv = ok!(with_recursion_guard!(self, self.parse_assignment(dotted)));
                 expect_token!(self, Token::ParenClose, "`)`");
                 rv
             } else {
@@ -1021,7 +1045,7 @@ impl<'a> Parser<'a> {
                 rv
             }
             Some((Token::Ident("elif"), span)) => vec![ast::Stmt::IfCond(Spanned::new(
-                ok!(self.parse_if_cond()),
+                ok!(with_recursion_guard!(self, self.parse_if_cond())),
                 self.stream.expand_span(span),
             ))],
             _ => Vec::new(),
@@ -1170,8 +1194,10 @@ impl<'a> Parser<'a> {
 
     fn parse_filter_chain(&mut self) -> Result<ast::Expr<'a>, Error> {
         let mut filter = None;
+        let base_depth = self.depth;
 
         while !matches_token!(self, Token::BlockEnd) {
+            check_recursion_depth!(self);
             if filter.is_some() {
                 expect_token!(self, Token::Pipe, "`|`");
             }
@@ -1191,6 +1217,7 @@ impl<'a> Parser<'a> {
             )));
         }
 
+        self.depth = base_depth;
         filter.ok_or_else(|| syntax_error(Cow::Borrowed("expected a filter")))
     }
 
