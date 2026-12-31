@@ -517,3 +517,30 @@ fn test_conversions() {
     }
     ");
 }
+
+/// Macros have to capture the variables used by any expression in their body.
+#[test]
+#[cfg(all(feature = "multi_template", feature = "builtins"))]
+fn test_closure_covers_all_expressions() {
+    let mut env = Environment::new();
+    env.add_template("include.txt", "included").unwrap();
+    env.add_template("lib.txt", "{% macro f() %}imported{% endmacro %}")
+        .unwrap();
+
+    for (source, expected) in [
+        ("{% include name %}", "included"),
+        ("{% import lib as l %}{{ l.f() }}", "imported"),
+        ("{% from lib import f %}{{ f() }}", "imported"),
+        ("{% filter replace(x, 'z') %}aaa{% endfilter %}", "zzz"),
+        ("{% set v | replace(x, 'z') %}aaa{% endset %}{{ v }}", "zzz"),
+        ("{% autoescape flag %}{{ '<' }}{% endautoescape %}", "&lt;"),
+        ("{% set x = x ~ 'b' %}{{ x }}", "ab"),
+    ] {
+        let source = format!(
+            "{{% set x = 'a' %}}{{% set flag = true %}}\
+             {{% set name = 'include.txt' %}}{{% set lib = 'lib.txt' %}}\
+             {{% macro m() %}}{source}{{% endmacro %}}{{{{ m() }}}}"
+        );
+        assert_eq!(env.render_str(&source, ()).unwrap(), expected, "{source}");
+    }
+}

@@ -811,6 +811,31 @@ fn test_with_undeclared_variables() {
 }
 
 #[test]
+#[cfg(all(feature = "multi_template", feature = "builtins"))]
+fn test_undeclared_variables_in_tag_expressions() {
+    let env = Environment::new();
+    for (source, expected) in [
+        ("{% include a %}", "a"),
+        ("{% extends a %}", "a"),
+        ("{% import a as b %}", "a"),
+        ("{% from a import b %}", "a"),
+        ("{% filter indent(a) %}{% endfilter %}", "a"),
+        ("{% set b | indent(a) %}{% endset %}", "a"),
+        ("{% autoescape a %}{% endautoescape %}", "a"),
+        ("{% set a = a + 1 %}{{ a }}", "a"),
+    ] {
+        let tmpl = env.template_from_str(source).unwrap();
+        for nested in [false, true] {
+            assert_eq!(
+                tmpl.undeclared_variables(nested),
+                [expected.to_string()].into_iter().collect(),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn test_block_fragments() {
     let mut env = Environment::new();
     env.add_template(

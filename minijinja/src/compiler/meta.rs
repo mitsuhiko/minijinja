@@ -251,10 +251,12 @@ fn track_walk<'a>(node: &ast::Stmt<'a>, state: &mut AssignmentTracker<'a>) {
             state.pop();
         }
         ast::Stmt::Set(stmt) => {
-            track_assign(&stmt.target, state);
+            // the value is evaluated before the target is assigned
             tracker_visit_expr(&stmt.expr, state);
+            track_assign(&stmt.target, state);
         }
         ast::Stmt::AutoEscape(stmt) => {
+            tracker_visit_expr(&stmt.enabled, state);
             state.push();
             stmt.body.iter().for_each(|x| track_walk(x, state));
             state.pop();
@@ -263,12 +265,14 @@ fn track_walk<'a>(node: &ast::Stmt<'a>, state: &mut AssignmentTracker<'a>) {
             state.push();
             stmt.body.iter().for_each(|x| track_walk(x, state));
             state.pop();
+            tracker_visit_expr(&stmt.filter, state);
         }
         ast::Stmt::SetBlock(stmt) => {
-            track_assign(&stmt.target, state);
             state.push();
             stmt.body.iter().for_each(|x| track_walk(x, state));
             state.pop();
+            tracker_visit_expr_opt(&stmt.filter, state);
+            track_assign(&stmt.target, state);
         }
         #[cfg(feature = "multi_template")]
         ast::Stmt::Block(stmt) => {
@@ -278,15 +282,21 @@ fn track_walk<'a>(node: &ast::Stmt<'a>, state: &mut AssignmentTracker<'a>) {
             state.pop();
         }
         #[cfg(feature = "multi_template")]
-        ast::Stmt::Extends(_) | ast::Stmt::Include(_) => {}
+        ast::Stmt::Extends(stmt) => tracker_visit_expr(&stmt.name, state),
+        #[cfg(feature = "multi_template")]
+        ast::Stmt::Include(stmt) => tracker_visit_expr(&stmt.name, state),
         #[cfg(feature = "multi_template")]
         ast::Stmt::Import(stmt) => {
+            tracker_visit_expr(&stmt.expr, state);
             track_assign(&stmt.name, state);
         }
         #[cfg(feature = "multi_template")]
-        ast::Stmt::FromImport(stmt) => stmt.names.iter().for_each(|(arg, alias)| {
-            track_assign(alias.as_ref().unwrap_or(arg), state);
-        }),
+        ast::Stmt::FromImport(stmt) => {
+            tracker_visit_expr(&stmt.expr, state);
+            stmt.names.iter().for_each(|(arg, alias)| {
+                track_assign(alias.as_ref().unwrap_or(arg), state);
+            });
+        }
         #[cfg(feature = "macros")]
         ast::Stmt::Macro(stmt) => {
             state.assign(stmt.name);
