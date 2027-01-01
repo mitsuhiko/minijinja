@@ -1,0 +1,17 @@
+---
+source: minijinja/tests/test_templates.rs
+description: "sort: {{ pairs|sort(attribute=1) }}, {{ pairs|sort(attribute=1, reverse=true) }}, {{ {\"a\": 3, \"b\": 1}|items|sort(attribute=1) }}\nmin and max: {{ pairs|min(attribute=1) }}, {{ pairs|max(attribute=1) }}\nunique: {{ pairs|unique(attribute=1) }}\ngroupby: {% for key, items in pairs|groupby(1) %}{{ key }}={{ items|map(attribute=0)|join(\"+\") }};{% endfor %} {% for key, items in pairs|groupby(attribute=1) %}{{ key }}={{ items|length }};{% endfor %}"
+info:
+  pairs:
+    - - a
+      - 3
+    - - b
+      - 1
+    - - c
+      - 3
+input_file: minijinja/tests/inputs/integer_attribute.txt
+---
+sort: [['b', 1], ['a', 3], ['c', 3]], [['a', 3], ['c', 3], ['b', 1]], [('b', 1), ('a', 3)]
+min and max: ['b', 1], ['a', 3]
+unique: [['a', 3], ['b', 1]]
+groupby: 1=b;3=a+c; 1=1;3=2;

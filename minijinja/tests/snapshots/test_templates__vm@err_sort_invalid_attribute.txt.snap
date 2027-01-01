@@ -1,0 +1,38 @@
+---
+source: minijinja/tests/test_templates.rs
+description: "{{ pairs|sort(attribute=1.5) }}"
+info:
+  pairs:
+    - - a
+      - 3
+    - - b
+      - 1
+input_file: minijinja/tests/inputs/err_sort_invalid_attribute.txt
+---
+!!!ERROR!!!
+
+Error {
+    kind: InvalidOperation,
+    detail: "value is not a string",
+    name: "err_sort_invalid_attribute.txt",
+    line: 1,
+}
+
+invalid operation: value is not a string (in err_sort_invalid_attribute.txt:1)
+----------------------- err_sort_invalid_attribute.txt ------------------------
+   1 > {{ pairs|sort(attribute=1.5) }}
+     i          ^^^^^^^^^^^^^^^^^^^ invalid operation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Referenced variables: {
+    pairs: [
+        [
+            'a',
+            3,
+        ],
+        [
+            'b',
+            1,
+        ],
+    ],
+}
+-------------------------------------------------------------------------------
