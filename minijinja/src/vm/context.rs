@@ -10,7 +10,52 @@ use crate::vm::loop_object::{Loop, LoopState};
 #[cfg(feature = "macros")]
 use crate::vm::{Closure, ClosureId};
 
-type Locals<'env> = BTreeMap<&'env str, Value>;
+/// The local variables of a frame.
+///
+/// Slots without a value are variables that are not set.  They are left behind
+/// by [`clear`](Self::clear) so that loops can reuse them.
+#[derive(Default)]
+pub(crate) struct Locals<'env>(BTreeMap<&'env str, Option<Value>>);
+
+impl<'env> Locals<'env> {
+    /// Up to this many slots are retained when cleared, so that loops which
+    /// set many different variables do not have to unset all of them again.
+    /// This is the capacity of a single B-tree node.
+    const MAX_RETAINED: usize = 11;
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.0.get(key).and_then(|value| value.as_ref())
+    }
+
+    pub fn insert(&mut self, key: &'env str, value: Value) {
+        self.0.insert(key, Some(value));
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&'env str, &Value)> {
+        self.0
+            .iter()
+            .filter_map(|(key, value)| value.as_ref().map(|value| (*key, value)))
+    }
+
+    /// Unsets all variables.
+    ///
+    /// This runs before every iteration of a loop, which usually sets the same
+    /// few variables again.  Clearing the map would free its memory every time.
+    pub fn clear(&mut self) {
+        if self.0.len() <= Self::MAX_RETAINED {
+            self.0.values_mut().for_each(|value| *value = None);
+        } else {
+            self.0.clear();
+        }
+    }
+}
+
+#[cfg(feature = "internal_debug")]
+impl fmt::Debug for Locals<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
+}
 
 pub(crate) struct Frame<'env> {
     pub(crate) locals: Locals<'env>,
@@ -38,7 +83,7 @@ impl<'env> Frame<'env> {
     /// Creates a new frame with the given context and no validation
     pub fn new(ctx: Value) -> Frame<'env> {
         Frame {
-            locals: Locals::new(),
+            locals: Locals::default(),
             ctx,
             current_loop: None,
             #[cfg(feature = "macros")]
@@ -321,8 +366,8 @@ impl<'env> Context<'env> {
     ) -> BTreeSet<Cow<'_, str>> {
         let mut seen = BTreeSet::<Cow<'_, str>>::new();
         for frame in self.stack.iter().rev() {
-            for key in frame.locals.keys() {
-                seen.insert(Cow::Borrowed(*key));
+            for (key, _) in frame.locals.iter() {
+                seen.insert(Cow::Borrowed(key));
             }
 
             if let Some(ref l) = frame.current_loop {

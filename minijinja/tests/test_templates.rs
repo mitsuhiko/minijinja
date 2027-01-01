@@ -871,6 +871,27 @@ fn test_loop_locals_do_not_persist_between_iterations() {
         render!("{% for x in [1, 2] %}{% if loop.first %}{% set y = x %}{% endif %}[{{ y }}]{% endfor %}"),
         "[1][]"
     );
+
+    // the outer variable is visible again, also if it was shadowed with undefined
+    assert_eq!(
+        render!("{% set y = 0 %}{% for x in [1, 2] %}{% if loop.first %}{% set y = missing %}{% endif %}[{{ y }}]{% endfor %}"),
+        "[][0]"
+    );
+
+    // loops with many variables
+    let names = ('a'..='t').map(String::from).collect::<Vec<_>>();
+    let set = names.iter().map(|x| format!("{{% set {x} = 1 %}}"));
+    let get = names.iter().map(|x| format!("{{{{ {x} }}}}"));
+    let source = format!(
+        "{{% for _ in [1, 2, 3] %}}{{% if loop.index != 2 %}}{}{{% endif %}}[{}]{{% endfor %}}",
+        set.collect::<String>(),
+        get.collect::<String>()
+    );
+    let ones = "1".repeat(names.len());
+    assert_eq!(
+        Environment::new().render_str(&source, ()).unwrap(),
+        format!("[{ones}][][{ones}]")
+    );
 }
 
 #[test]
