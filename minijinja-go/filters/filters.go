@@ -1619,11 +1619,13 @@ func FilterSort(state State, val value.Value, args []value.Value, kwargs map[str
 	// sorts by a composite key of all the attributes.
 	var attrNames []string
 	if attr, ok := params["attribute"]; ok {
-		if s, ok := attr.AsString(); ok {
-			for _, name := range strings.Split(s, ",") {
-				if name = strings.TrimSpace(name); name != "" {
-					attrNames = append(attrNames, name)
-				}
+		path, err := attributePath(attr)
+		if err != nil {
+			return value.Undefined(), err
+		}
+		for _, name := range strings.Split(path, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				attrNames = append(attrNames, name)
 			}
 		}
 	}
@@ -1684,6 +1686,21 @@ func FilterSort(state State, val value.Value, args []value.Value, kwargs map[str
 		result[i] = k.item
 	}
 	return value.FromSlice(result), nil
+}
+
+// attributePath converts the attribute argument of a filter into a path for
+// getDeepAttr.  Like in Jinja2, an integer looks up an item by index.
+func attributePath(attr value.Value) (string, error) {
+	if attr.Kind() == value.KindNumber {
+		if idx, ok := attr.AsInt(); ok && idx >= 0 {
+			return strconv.FormatInt(idx, 10), nil
+		}
+	}
+	path, ok := attr.AsString()
+	if !ok {
+		return "", mjerrors.NewError(mjerrors.ErrInvalidOperation, "value is not a string")
+	}
+	return path, nil
 }
 
 // getDeepAttr gets a nested attribute (supports "a.b.0" syntax)
@@ -1917,10 +1934,8 @@ func FilterUnique(state State, val value.Value, args []value.Value, kwargs map[s
 
 	attrName := ""
 	if attr, ok := params["attribute"]; ok {
-		if s, ok := attr.AsString(); ok {
-			attrName = s
-		} else {
-			return value.Undefined(), mjerrors.NewError(mjerrors.ErrInvalidOperation, "attribute must be a string")
+		if attrName, err = attributePath(attr); err != nil {
+			return value.Undefined(), err
 		}
 	}
 
@@ -2058,8 +2073,8 @@ func minMax(state State, val value.Value, args []value.Value, kwargs map[string]
 	}
 	var attrName string
 	if attr, ok := params["attribute"]; ok {
-		if s, ok := attr.AsString(); ok {
-			attrName = s
+		if attrName, err = attributePath(attr); err != nil {
+			return value.Undefined(), err
 		}
 	}
 
@@ -2745,14 +2760,13 @@ func FilterGroupBy(state State, val value.Value, args []value.Value, kwargs map[
 
 	// Get attribute name
 	var attrName string
-	if len(args) > 0 {
-		if s, ok := args[0].AsString(); ok {
-			attrName = s
-		}
+	attr, ok := kwargs["attribute"]
+	if !ok && len(args) > 0 {
+		attr, ok = args[0], true
 	}
-	if attr, ok := kwargs["attribute"]; ok {
-		if s, ok := attr.AsString(); ok {
-			attrName = s
+	if ok {
+		if attrName, err = attributePath(attr); err != nil {
+			return value.Undefined(), err
 		}
 	}
 	if attrName == "" {

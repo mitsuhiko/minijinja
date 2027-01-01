@@ -1,0 +1,6 @@
+{"pairs": [["a", 3], ["b", 1], ["c", 3]]}
+---
+sort: {{ pairs|sort(attribute=1) }}, {{ pairs|sort(attribute=1, reverse=true) }}, {{ {"a": 3, "b": 1}|items|sort(attribute=1) }}
+min and max: {{ pairs|min(attribute=1) }}, {{ pairs|max(attribute=1) }}
+unique: {{ pairs|unique(attribute=1) }}
+groupby: {% for key, items in pairs|groupby(1) %}{{ key }}={{ items|map(attribute=0)|join("+") }};{% endfor %} {% for key, items in pairs|groupby(attribute=1) %}{{ key }}={{ items|length }};{% endfor %}

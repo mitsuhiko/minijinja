@@ -1312,6 +1312,19 @@ mod builtins {
         value.get_item(key)
     }
 
+    /// Converts the `attribute` argument of a filter into a path for
+    /// [`Value::get_path`].
+    ///
+    /// Like in Jinja2, an integer looks up an item by index.
+    fn attribute_path(value: &Value) -> Result<Cow<'_, str>, Error> {
+        if value.kind() == ValueKind::Number {
+            if let Some(idx) = value.as_usize() {
+                return Ok(Cow::Owned(idx.to_string()));
+            }
+        }
+        <&str as crate::value::ArgType>::from_value(Some(value)).map(Cow::Borrowed)
+    }
+
     fn round_too_large() -> Error {
         Error::new(
             ErrorKind::InvalidOperation,
@@ -1654,12 +1667,13 @@ mod builtins {
             Error::new(ErrorKind::InvalidOperation, "cannot convert value to list").with_source(err)
         }));
         let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
-        let attr = ok!(kwargs.get::<Option<&str>>("attribute"));
+        let attr = ok!(kwargs.get::<Option<&Value>>("attribute"));
+        let attr = ok!(attr.map(attribute_path).transpose());
         let mut rv = None::<(Value, Value)>;
         for item in state.fuel_iter(iter) {
             ok!(item.check());
             let key = match attr {
-                Some(attr) => item.get_path_or_default(attr, &Value::UNDEFINED),
+                Some(ref attr) => item.get_path_or_default(attr, &Value::UNDEFINED),
                 None => item.clone(),
             };
             if rv.as_ref().map_or(true, |(rv_key, _)| {
@@ -1709,7 +1723,8 @@ mod builtins {
         let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
         let reverse = ok!(kwargs.get::<Option<bool>>("reverse")).unwrap_or(false);
 
-        if let Some(attr) = ok!(kwargs.get::<Option<&str>>("attribute")) {
+        if let Some(attr) = ok!(kwargs.get::<Option<&Value>>("attribute")) {
+            let attr = ok!(attribute_path(attr));
             let keys: Vec<_> = attr
                 .split(',')
                 .map(str::trim)
@@ -1735,7 +1750,7 @@ mod builtins {
                     .collect()
             } else {
                 // Fast path for a more common case of single key
-                let key = if !keys.is_empty() { keys[0] } else { attr };
+                let key = if !keys.is_empty() { keys[0] } else { &attr };
                 items
                     .into_iter()
                     .map(|item| (item.get_path(key).ok(), item))
@@ -2468,13 +2483,13 @@ mod builtins {
     /// `case_sensitive=True`.
     #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
     pub fn groupby(value: Value, attribute: Option<&str>, kwargs: Kwargs) -> Result<Value, Error> {
-        groupby_impl(None, value, attribute, kwargs)
+        groupby_impl(None, value, attribute.map(Value::from), kwargs)
     }
 
     pub(crate) fn groupby_fueled(
         state: &State,
         value: Value,
-        attribute: Option<&str>,
+        attribute: Option<Value>,
         kwargs: Kwargs,
     ) -> Result<Value, Error> {
         groupby_impl(Some(state), value, attribute, kwargs)
@@ -2483,15 +2498,16 @@ mod builtins {
     fn groupby_impl(
         state: Option<&State>,
         value: Value,
-        attribute: Option<&str>,
+        attribute: Option<Value>,
         kwargs: Kwargs,
     ) -> Result<Value, Error> {
         let default = ok!(kwargs.get::<Option<Value>>("default")).unwrap_or_default();
         let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
         let attr = match attribute {
             Some(attr) => attr,
-            None => ok!(kwargs.get::<&str>("attribute")),
+            None => ok!(kwargs.get::<Value>("attribute")),
         };
+        let attr = ok!(attribute_path(&attr));
         if let Some(state) = state {
             ok!(state.undefined_behavior().assert_iterable(&value));
         }
@@ -2503,7 +2519,7 @@ mod builtins {
         }
         let mut keyed: Vec<_> = items
             .into_iter()
-            .map(|item| (Some(item.get_path_or_default(attr, &default)), item))
+            .map(|item| (Some(item.get_path_or_default(&attr, &default)), item))
             .collect();
         ok!(sort_keyed(&mut keyed, case_sensitive, false));
         ok!(kwargs.assert_all_used());
@@ -2604,7 +2620,8 @@ mod builtins {
     pub fn unique(state: &State, values: Value, kwargs: Kwargs) -> Result<Value, Error> {
         use std::collections::BTreeSet;
 
-        let attr = ok!(kwargs.get::<Option<&str>>("attribute"));
+        let attr = ok!(kwargs.get::<Option<&Value>>("attribute"));
+        let attr = ok!(attr.map(attribute_path).transpose());
         let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
         ok!(kwargs.assert_all_used());
 
@@ -2614,7 +2631,7 @@ mod builtins {
         let iter = state.fuel_iter(ok!(state.undefined_behavior().try_iter(values)));
         for item in iter {
             ok!(item.check());
-            let value_to_compare = if let Some(attr) = attr {
+            let value_to_compare = if let Some(ref attr) = attr {
                 item.get_path_or_default(attr, &Value::UNDEFINED)
             } else {
                 item.clone()
